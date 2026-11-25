@@ -1,0 +1,40 @@
+-- Target script 1: a rubber-hose limb (bendy bone).
+-- Mesh meshName gets a rig whose one long B-bone bends, steered by two control
+-- bones at its ends. Lines ending "-- GAP n" use syntax that does not exist yet;
+-- see GAPS.md. Every other line runs today.
+
+on hoseLimb meshName, rigName, shoulder, wrist
+  -- 1. cut the mesh across the bend first, so it has edges to bend along
+  enter edit mode on object meshName                                  -- GAP 2
+  select edges of object meshName where loop across "Z"               -- GAP 3
+  run operator subdivide with number_cuts 3
+  enter object mode                                                   -- GAP 2
+
+  -- 2. an armature object with its single bone
+  run operator add armature with location shoulder
+  set the name of object "Armature" to rigName
+  enter edit mode on object rigName                                   -- GAP 2
+  set the name of editbone "Bone" of object rigName to "Hose"
+  set the head of editbone "Hose" of object rigName to shoulder
+  set the tail of editbone "Hose" of object rigName to wrist
+
+  -- 3. two control bones, one at each end
+  run operator add bone with name "CtrlStart"
+  set the head of editbone "CtrlStart" of object rigName to shoulder
+  set the tail of editbone "CtrlStart" of object rigName to shoulder + (0, 0, 0.3)   -- GAP 11
+  run operator add bone with name "CtrlEnd"
+  set the head of editbone "CtrlEnd" of object rigName to wrist
+  set the tail of editbone "CtrlEnd" of object rigName to wrist + (0, 0, 0.3)       -- GAP 11
+  enter object mode                                                   -- GAP 2
+
+  -- 4. the hose bone bends in 16 steps and takes its ends from the controls
+  set the bendy segments of bone "Hose" of object rigName to 16
+  set the start handle type of bone "Hose" of object rigName to "ABSOLUTE"
+  set the end handle type of bone "Hose" of object rigName to "ABSOLUTE"
+  set the start handle of bone "Hose" of object rigName to bone "CtrlStart" of object rigName   -- GAP 1
+  set the end handle of bone "Hose" of object rigName to bone "CtrlEnd" of object rigName       -- GAP 1
+  set the display_type of object rigName to "BBONE"
+
+  -- 5. skin the mesh to the hose bone
+  parent meshName to rigName as automatic weights
+end hoseLimb

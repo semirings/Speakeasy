@@ -7,6 +7,7 @@
 library;
 
 import '../core/core.dart';
+import 'blender_synonyms.dart';
 
 /// The shapes `create <shape>` accepts.
 const Set<String> blenderShapes = <String>{
@@ -104,7 +105,8 @@ Stmt _unparent(CommandParser p, int line) {
 /// `run operator object.modifier_add [on object "Arm"] with type "SUBSURF", levels 2`
 /// compiles to `{op: operator, id: "object.modifier_add", on: [...], args: {...}}`.
 /// The id may also be written with spaces: `run operator object modifier add`
-/// (the first word is the module, the rest join with `_`). `on` makes that
+/// (the first word is the module, the rest join with `_`), or as a friendly
+/// phrase from blender_synonyms.dart: `run operator add grease pencil`. `on` makes that
 /// thing the active, selected object for the call. Argument names are single
 /// words, so the Blender property name is written as is (`use_auto_merge`).
 Stmt _runOperator(CommandParser p, int line) {
@@ -116,6 +118,14 @@ Stmt _runOperator(CommandParser p, int line) {
       parts.add(<String>[]);
     } else {
       parts.last.add(p.word());
+    }
+  }
+  if (parts.length == 1) {
+    final String? known = blenderOperatorSynonyms[parts.first.join(' ')];
+    if (known != null) {
+      parts
+        ..clear()
+        ..addAll(known.split('.').map((String x) => <String>[x]));
     }
   }
   if (parts.length == 1 && parts.first.length > 1) {
@@ -161,12 +171,14 @@ Stmt _setProperty(CommandParser p, int line) {
   final List<PathStep> path = <PathStep>[];
   while (p.accept('of')) {
     final String kind = p.word();
-    path.add(PathStep(kind, p.expr()));
+    // `toolsettings of scene "S"`: a thing there is only one of has no name.
+    final bool unnamed = p.isWord('of') || p.isWord('to');
+    path.add(PathStep(kind, unnamed ? const Literal('') : p.expr()));
   }
   if (path.isEmpty) throw p.error("expected 'of' but found ${p.current}");
   p.expect('to');
   return Op(line, 'set', <String, Object>{
-    'property': words.join('_'),
+    'property': blenderPropertyName(words),
     'path': PathArg(path),
     'value': ValueArg(p.expr()),
   });

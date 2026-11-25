@@ -62,9 +62,9 @@ void main() {
   });
 
   test('a vector is text: item works on it', () async {
-    await rt.run('put (4, 5, 6) into v\nput item 2 of v into n');
-    expect(await rt.evaluate('n'), '5');
-    expect(await rt.evaluate('v'), '4,5,6');
+    await rt.run('put (4, 5, 6) into v\nmove "A" by item 2 of v, 0, 0\nmove "A" to v');
+    expect(io.ops[0]['point'], <double>[5, 0, 0]);
+    expect(io.ops[1]['point'], <double>[4, 5, 6]);
   });
 
   test('a vector needs exactly three numbers where a point is wanted', () async {
@@ -98,6 +98,16 @@ void main() {
       expect(io.ops[2]['path'], <Map<String, String>>[
         <String, String>{'kind': 'object', 'name': 'Eye'}
       ]);
+    });
+
+    test('a thing there is only one of needs no name', () async {
+      await rt.run('set the display_type of data of object "R" to "BBONE"\n'
+          'set the mode of toolsettings of scene "S" to "x"');
+      expect(io.ops[0]['path'], <Map<String, String>>[
+        <String, String>{'kind': 'data', 'name': ''},
+        <String, String>{'kind': 'object', 'name': 'R'},
+      ]);
+      expect((io.ops[1]['path'] as List).first, <String, String>{'kind': 'toolsettings', 'name': ''});
     });
 
     test('expressions in names and values', () async {
@@ -208,6 +218,45 @@ void main() {
       ]) {
         expect(() => Parser.parseStatements(s, registry: standardCommands()),
             throwsA(isA<ParseError>()), reason: s);
+      }
+    });
+  });
+
+  group('friendly names', () {
+    test('property phrases and the exact name give the same op', () async {
+      await rt.run('set the start handle type of bone "H" of object "R" to "ABSOLUTE"\n'
+          'set the bbone_handle_type_start of bone "H" of object "R" to "ABSOLUTE"\n'
+          'set the bbone handle type start of bone "H" of object "R" to "ABSOLUTE"');
+      expect(io.ops[0]['property'], 'bbone_handle_type_start');
+      expect(io.ops[1], io.ops[0]);
+      expect(io.ops[2], io.ops[0]);
+    });
+
+    test('operator phrases and the exact id give the same op', () async {
+      await rt.run('run operator add grease pencil with type "EMPTY"\n'
+          'run operator object.grease_pencil_add with type "EMPTY"\n'
+          'run operator subdivide on object "A" with number_cuts 2');
+      expect(io.ops[0]['id'], 'object.grease_pencil_add');
+      expect(io.ops[1], io.ops[0]);
+      expect(io.ops[2]['id'], 'mesh.subdivide');
+    });
+
+    test('words that are not a synonym still join with underscores', () async {
+      await rt.run('set the display type of data of object "R" to "BBONE"');
+      expect(io.ops.single['property'], 'display_type');
+    });
+
+    test('the table is well formed', () {
+      for (final String k in <String>[...blenderPropertySynonyms.keys, ...blenderOperatorSynonyms.keys]) {
+        expect(k, k.toLowerCase().trim());
+        expect(k.contains('  '), isFalse, reason: k);
+        expect(k.contains('_') || k.contains('.'), isFalse, reason: '$k is a phrase, not an identifier');
+      }
+      for (final String id in blenderOperatorSynonyms.values) {
+        expect(RegExp(r'^[a-z_]+\.[a-z_]+$').hasMatch(id), isTrue, reason: id);
+      }
+      for (final String name in blenderPropertySynonyms.values) {
+        expect(RegExp(r'^[a-z0-9_]+$').hasMatch(name), isTrue, reason: name);
       }
     });
   });
