@@ -6,13 +6,15 @@ Scripts: `hose_limb.spk`, `gp_face.spk`, `text_grid.spk`. A line ending
 
 | # | Gap | Seen in | Proposed form | Where it lives |
 |---|-----|---------|---------------|----------------|
-| 1 | A reference as a value (a bone, an object) | hose, gp | `to bone "CtrlStart" of armature "R"` / `to object faceName`: a value that starts with a kind word followed by a name. Op value `{ref: [{kind, name}]}` | Blender extension (`set`), backend resolves with `_resolve` |
-| 2 | Modes (edit, pose, object) | all three | statements `enter edit mode [on object X]`, `enter pose mode ...`, `enter object mode` → `{op: mode, mode, on}` | Blender extension + backend |
 | 3 | Selecting mesh elements by rule | hose, text | `select edges\|vertices\|faces of object X where <rule>`; rules: `all`, `none`, `boundary`, `inner boundary`, `loop across "Z"`, `in box (a) to (b)`, `index n` | Blender extension; the rules are vocabulary, the backend runs them with bmesh |
 | 4 | A list of points (a stroke, a curve) | gp | `draw stroke through (p), (p), ... on layer "L" of object X [with radius r]`: a variable-length list of vectors | Blender extension (new area: drawing) |
 | 6 | Calling a named routine | text | `call routine "text.resample_rim" on object X with count n`: algorithmic work (resample, pair, order) is a registered Python function, never a command | extension + backend routine table |
 | 7 | Reading Blender back | text | `get the vertex count of object X into n`: an expression form `the <property> of <path>` that returns a value | needs an expression hook in the registry (base.ebnf already lists THEFUNC / PROPERTY as extension points) |
 | 11 | Vector arithmetic | hose | `shoulder + (0, 0, 0.3)`: `+` on vectors, component-wise | base language (or avoid: compute three numbers) |
+
+Done since: gap 1 (a value that names a thing: `to bone "CtrlStart" of object R`,
+`to object faceName`, `to nothing`) and gap 2 (`enter edit mode [on object R]`,
+`enter pose mode`, `enter object mode`, `enter weight paint mode` ...).
 
 Found and fixed while writing these:
 
@@ -26,8 +28,8 @@ Found and fixed while writing these:
 
 ## Reading across the three
 
-* Gaps 2, 3 and 6 are the same thing from three directions: Blender work that
-  depends on *state* (mode, selection) or on *algorithms*. Commands cover the
-  state (2, 3); the algorithms are routines (6).
-* Rigging needs 1, 2 and 11. Grease Pencil needs 1 and 4. Text retopo needs 2, 3,
-  6 and 7. Each of 1, 2 and 3 is generic; only 4 and 6 are subject-specific.
+* Gaps 3 and 6 are the same thing from two directions: Blender work that
+  depends on *selection* or on *algorithms*. Commands cover the state (3); the
+  algorithms are routines (6).
+* Rigging still needs 3 and 11. Grease Pencil needs 4. Text retopo needs 3, 6 and
+  7. Only 4 and 6 are subject-specific.

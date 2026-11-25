@@ -22,7 +22,8 @@ const Set<String> blenderShapes = <String>{
 ///   `select [also] [object] "name"` | `select none`; `make [object] "name" active`
 ///   `parent [object] "c" to [object] "p" [as <type>] [keeping transform]`; `unparent [object] "c" [keeping transform]`
 ///   `run operator <module>.<name> [on <kind> "name"] [with <name> <value>, ...]`
-///   `set [the] <property> of <kind> "name" [of <kind> "name"] to <value>`
+///   `set [the] <property> of <kind> "name" [of <kind> "name"] to <value> | <kind> "name" | nothing`
+///   `enter edit|pose|object|... mode [on <kind> "name"]`
 void registerBlender(CommandRegistry registry) {
   for (final String shape in blenderShapes) {
     registry.addForm('create', shape, _createShape);
@@ -34,10 +35,28 @@ void registerBlender(CommandRegistry registry) {
   registry.add('render', _render);
   registry.addFallback('set', _setProperty);
   registry.add('run', _runOperator);
+  registry.add('enter', _enterMode);
   registry.add('select', _select);
   registry.add('make', _makeActive);
   registry.add('parent', _parent);
   registry.add('unparent', _unparent);
+}
+
+/// `enter edit mode [on object "Rig"]`, `enter pose mode`, `enter object mode`,
+/// `enter weight paint mode`... Compiles to `{op: mode, mode: edit, on?}`.
+/// With `on`, that object becomes the active one first. Bones are edited in
+/// edit mode and posed in pose mode, so scripts say which they mean.
+Stmt _enterMode(CommandParser p, int line) {
+  p.word(); // enter
+  final List<String> words = <String>[];
+  while (p.atWord && !p.isWord('mode')) {
+    words.add(p.word());
+  }
+  p.expect('mode');
+  if (words.isEmpty) throw p.error('expected a mode like edit before "mode"');
+  final Map<String, Object> a = <String, Object>{'mode': words.join('_')};
+  if (p.accept('on')) a['on'] = PathArg(<PathStep>[_step(p)]);
+  return Op(line, 'mode', a);
 }
 
 /// `select [also] [object] "Eye"` or `select none`. Replaces the selection, or
@@ -156,11 +175,40 @@ Stmt _runOperator(CommandParser p, int line) {
   return Op(line, 'operator', a);
 }
 
+/// The kinds of thing a reference value can start with: `to bone "B" of object "R"`.
+/// Spaces, underscores and case are ignored (`pose bone` is not one word, so
+/// write `posebone` or `pose_bone`).
+const Set<String> blenderKinds = <String>{
+  'object', 'armature', 'mesh', 'material', 'camera', 'light', 'collection', 'scene',
+  'world', 'action', 'curve', 'image', 'texture', 'nodegroup', 'greasepencil',
+  'bone', 'editbone', 'posebone', 'modifier', 'constraint', 'vertexgroup',
+  'materialslot', 'shapekey',
+};
+
+/// One path step: `bone "Upper"`. A thing there is only one of
+/// (`toolsettings of scene "S"`, `data of object "R"`) has no name.
+PathStep _step(CommandParser p) {
+  final String kind = p.word();
+  final bool unnamed = p.isWord('of') || p.isWord('to');
+  return PathStep(kind, unnamed ? const Literal('') : p.expr());
+}
+
+/// True when the value after `to` is a reference: a kind word followed by
+/// something that can be a name (`to object "Eye"`, `to bone b`), not an
+/// ordinary expression (`to light + 1`).
+bool _startsReference(CommandParser p) {
+  final String? w = p.peekWord();
+  if (w == null || !blenderKinds.contains(w.replaceAll('_', ''))) return false;
+  return p.peekStartsExpression(1);
+}
+
 /// `set [the] bbone_segments of bone "Upper" of armature "ArmRig" to 8`
 /// compiles to `{op: set, property, path: [{kind, name}, ...], value}`: the
 /// path runs from the thing itself outward. The property may be written with
 /// spaces (`bbone segments`) or underscores. The value keeps its type, and a
-/// `(x, y, z)` literal becomes three numbers.
+/// `(x, y, z)` literal becomes three numbers. A value that names a thing
+/// (`to bone "CtrlStart" of object "R"`) becomes `ref: [{kind, name}, ...]`
+/// and `to nothing` becomes `clear: true`.
 Stmt _setProperty(CommandParser p, int line) {
   p.accept('the');
   final List<String> words = <String>[];
@@ -170,19 +218,28 @@ Stmt _setProperty(CommandParser p, int line) {
   if (words.isEmpty) throw p.error('expected a property name but found ${p.current}');
   final List<PathStep> path = <PathStep>[];
   while (p.accept('of')) {
-    final String kind = p.word();
-    // `toolsettings of scene "S"`: a thing there is only one of has no name.
-    final bool unnamed = p.isWord('of') || p.isWord('to');
-    path.add(PathStep(kind, unnamed ? const Literal('') : p.expr()));
+    path.add(_step(p));
   }
   if (path.isEmpty) throw p.error("expected 'of' but found ${p.current}");
   p.expect('to');
-  return Op(line, 'set', <String, Object>{
+  final Map<String, Object> a = <String, Object>{
     'property': blenderPropertyName(words),
     'path': PathArg(path),
-    'value': ValueArg(p.expr()),
-  });
+  };
+  if (p.accept('nothing')) {
+    a['clear'] = const ValueArg(Literal(true));
+  } else if (_startsReference(p)) {
+    final List<PathStep> ref = <PathStep>[_step(p)];
+    while (p.accept('of')) {
+      ref.add(_step(p));
+    }
+    a['ref'] = PathArg(ref);
+  } else {
+    a['value'] = ValueArg(p.expr());
+  }
+  return Op(line, 'set', a);
 }
+
 
 /// `create sphere ["Eye"] [at x, y, z]`, positioned on the shape word.
 Stmt _createShape(CommandParser p, int line) {

@@ -40,7 +40,7 @@ void main() {
 
     test('forms and commands are listed', () {
       expect(r.commandWords, <String>[
-        'make', 'move', 'parent', 'render', 'rotate', 'run', 'scale', 'select', 'unparent',
+        'enter', 'make', 'move', 'parent', 'render', 'rotate', 'run', 'scale', 'select', 'unparent',
       ]);
       expect(r.forms, contains('create cube'));
       expect(r.forms, contains('delete object'));

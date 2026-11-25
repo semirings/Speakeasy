@@ -5,7 +5,7 @@
 
 on retopoText textName, rimCount
   run operator convert on object textName with target "MESH"
-  enter edit mode on object textName                                  -- GAP 2
+  enter edit mode on object textName
 
   -- hollow: remove the inner edges (the holes of o, a, e ...)
   select edges of object textName where inner boundary                -- GAP 3
@@ -20,5 +20,5 @@ on retopoText textName, rimCount
   end if
 
   run operator fill grid with span 4, offset 0
-  enter object mode                                                   -- GAP 2
+  enter object mode
 end retopoText

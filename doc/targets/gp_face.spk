@@ -16,5 +16,5 @@ on faceLayer faceName
   -- lines found by Blender from the mesh itself
   run operator add grease pencil with type "LINEART_OBJECT"
   set the name of object "Grease Pencil" to "FaceLines"
-  set the source_object of modifier "Line Art" of object "FaceLines" to object faceName   -- GAP 1
+  set the source_object of modifier "Line Art" of object "FaceLines" to object faceName
 end faceLayer

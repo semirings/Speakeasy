@@ -139,6 +139,66 @@ void main() {
     });
   });
 
+  group('modes', () {
+    test('enter a mode, optionally on an object', () async {
+      await rt.run('enter edit mode on object "Rig"\nenter object mode\nenter weight paint mode');
+      expect(io.ops[0], <String, Object?>{
+        'op': 'mode', 'mode': 'edit',
+        'on': <Map<String, String>>[<String, String>{'kind': 'object', 'name': 'Rig'}],
+      });
+      expect(io.ops[1], <String, Object?>{'op': 'mode', 'mode': 'object'});
+      expect(io.ops[2]['mode'], 'weight_paint');
+    });
+
+    test('bad forms are parse errors', () {
+      for (final String s in <String>[
+        'enter',
+        'enter mode',
+        'enter edit',
+        'enter edit mode on',
+        'enter edit mode on "Rig"',
+      ]) {
+        expect(() => Parser.parseStatements(s, registry: standardCommands()),
+            throwsA(isA<ParseError>()), reason: s);
+      }
+    });
+  });
+
+  group('references as values', () {
+    test('to <kind> "name" [of ...] is a reference, not a value', () async {
+      await rt.run('set the start handle of bone "H" of object "R" to bone "C" of object "R"');
+      expect(io.ops.single, <String, Object?>{
+        'op': 'set',
+        'property': 'bbone_custom_handle_start',
+        'path': <Map<String, String>>[
+          <String, String>{'kind': 'bone', 'name': 'H'},
+          <String, String>{'kind': 'object', 'name': 'R'},
+        ],
+        'ref': <Map<String, String>>[
+          <String, String>{'kind': 'bone', 'name': 'C'},
+          <String, String>{'kind': 'object', 'name': 'R'},
+        ],
+      });
+    });
+
+    test('the name can be a variable', () async {
+      await rt.run('put "Face" into f\nset the source_object of modifier "L" of object "F" to object f');
+      expect((io.ops.single['ref'] as List).single, <String, String>{'kind': 'object', 'name': 'Face'});
+    });
+
+    test('to nothing clears it', () async {
+      await rt.run('set the parent of object "A" to nothing');
+      expect(io.ops.single['clear'], true);
+      expect(io.ops.single.containsKey('value'), isFalse);
+    });
+
+    test('a kind word used as a variable is still a value', () async {
+      await rt.run('put 2 into light\nset the scale_x of object "A" to light + 1');
+      expect(io.ops.single['value'], 3.0);
+      expect(io.ops.single.containsKey('ref'), isFalse);
+    });
+  });
+
   group('run operator', () {
     test('id, on, with: typed arguments in order', () async {
       await rt.run('run operator object.modifier_add on object "Arm" with type "SUBSURF", levels 2, use_x true, offset (0, 1, 0)');

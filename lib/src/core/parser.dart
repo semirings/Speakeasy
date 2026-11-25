@@ -1198,6 +1198,22 @@ class CommandParser {
   /// True when the next token is a word.
   bool get atWord => _p._cur.type == TokenType.word;
 
+  /// The word [k] tokens ahead in lower case, or null if that token is not a word.
+  String? peekWord([int k = 0]) {
+    final Token t = _p._at(k);
+    return t.type == TokenType.word ? t.lower : null;
+  }
+
+  /// True when the token [k] ahead can start an expression: a string, number,
+  /// word or `(`.
+  bool peekStartsExpression([int k = 0]) {
+    final Token t = _p._at(k);
+    return t.type == TokenType.string ||
+        t.type == TokenType.number ||
+        t.type == TokenType.word ||
+        t.isSymbol('(');
+  }
+
   bool isWord(String w, [int k = 0]) => _p._isWord(w, k);
   bool isSym(String s, [int k = 0]) => _p._isSym(s, k);
 
