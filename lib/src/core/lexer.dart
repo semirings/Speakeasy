@@ -190,7 +190,7 @@ List<Token> tokenize(String source) {
         continue;
     }
     final String one = source[i];
-    if ('+-*/^=<>(),&'.contains(one)) {
+    if ('+-*/^=<>(),&.'.contains(one)) {
       add(TokenType.symbol, one, start);
       i++;
       continue;

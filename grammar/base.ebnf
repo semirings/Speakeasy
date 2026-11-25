@@ -120,9 +120,12 @@ unaryExpr         ::= '-' unaryExpr
                     | 'there' 'is' ( 'a' | 'an' | 'no' ) object
                     | primary ;
 
+(* (1, 2, 3): two to four numbers; its value is the text "1,2,3" *)
+vector            ::= '(' expr ( ',' expr )+ ')' ;
 primary           ::= chunk factor | factor ;
 
 factor            ::= '(' expr ')'
+                    | vector
                     | STRING
                     | NUMBER
                     | constant

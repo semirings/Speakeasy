@@ -39,3 +39,12 @@ d4m and blender never refer to each other. The parser keeps a table of registere
 7. **Fields are addressed by name:** `field "body"`. No grammar for typed access (`the symptom of this card`). Possible later.
 8. **Messages.** `mouseUp` and friends are just identifiers; which ones Whetstone sends is a design question.
 9. **d4m and blender are starters:** a handful of commands each, for review. Weight-space and ontology commands are not here.
+
+## Blender bridge (planned, 2026-11-18)
+The full plan is in Whetstone/doc/design.md, "Blender bridge". What it means for this grammar:
+- **Enum values are quoted strings** (D1): `"TRACK_TO"`.
+- **Resolved:** `create <shape>` takes the name directly (`create sphere "Eye"`), like `create card "X"`; `named` was dropped from `blender.ebnf` and the example.
+- **To add to `blender.ebnf`:** `<kind> "name"` for any datablock (not only `object`), a vector literal (closes gap 1), `select` / `make ... active`, `add modifier|constraint ... to`, `parent ... to`, property access for `set`/`get`, and (proposed) `run operator <words> with name value, ...`: the words up to `with` name the operator, and a parameter name after `with` or `,` is read by position, so `scale` or `location` is allowed there. Names are matched by the checker, ignoring case, spaces, underscores and dots, so users need not remember idnames like `object.constraint_add`.
+- **Vocabulary is supplied by the host**, not written in the grammar: kinds, properties (type, unit, enum values) and operators (parameters). The parser's command table is built from it, and a checker validates names, enums and types in pure Dart.
+- **Blender 5.2 only** for now.
+

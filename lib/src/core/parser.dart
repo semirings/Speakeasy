@@ -4,8 +4,9 @@
 ///   [Parser.parseScript]      the text of a script: `on ... end` handlers
 ///   [Parser.parseStatements]  statements typed in the message box
 ///
-/// Extensions (d4m, blender) will register extra commands later; this file
-/// handles base only.
+/// Extensions (d4m, blender) add commands through a [CommandRegistry]: a new
+/// command word, or a new form of a base command (`create cube`). The base
+/// never names an extension word.
 library;
 
 import 'dart:math' as math;
@@ -13,6 +14,7 @@ import 'dart:math' as math;
 import 'ast.dart';
 import 'errors.dart';
 import 'lexer.dart';
+import 'registry.dart';
 
 /// Words that cannot be used as variable, handler or parameter names (D2).
 const Set<String> _reserved = <String>{
@@ -104,17 +106,23 @@ String? _partKind(String lower) {
 }
 
 class Parser {
-  Parser(String source) : _t = tokenize(source);
+  /// [registry] holds the commands extensions add. Without one, only base
+  /// commands are known.
+  Parser(String source, {CommandRegistry? registry})
+      : _t = tokenize(source),
+        _registry = registry ?? CommandRegistry.none;
 
   final List<Token> _t;
+  final CommandRegistry _registry;
   int _p = 0;
 
   /// Parses a whole script (zero or more handlers).
-  static Script parseScript(String source) => Parser(source)._script();
+  static Script parseScript(String source, {CommandRegistry? registry}) =>
+      Parser(source, registry: registry)._script();
 
   /// Parses statements, e.g. a line typed in the message box.
-  static List<Stmt> parseStatements(String source) {
-    final Parser p = Parser(source);
+  static List<Stmt> parseStatements(String source, {CommandRegistry? registry}) {
+    final Parser p = Parser(source, registry: registry);
     final List<Stmt> out = <Stmt>[];
     while (p._cur.type != TokenType.eof) {
       final Stmt? s = p._statement();
@@ -124,6 +132,10 @@ class Parser {
   }
 
   // ------------------------------------------------------------- helpers
+
+  /// A base keyword, or a command word an extension registered.
+  bool _isReserved(String lower) =>
+      _reserved.contains(lower) || _registry.hasCommand(lower);
 
   Token get _cur => _t[_p];
 
@@ -189,7 +201,7 @@ class Parser {
   String _ident(String what) {
     final Token t = _cur;
     if (t.type != TokenType.word) throw _err('expected $what but found $t');
-    if (_reserved.contains(t.lower)) {
+    if (_isReserved(t.lower)) {
       throw _err("'${t.text}' is a reserved word and cannot be used as $what");
     }
     _next();
@@ -276,6 +288,22 @@ class Parser {
     final Stmt s = _simple();
     _endOfLine();
     return s;
+  }
+
+  // ---------------------------------------------------- vector helper
+
+  /// `x, y, z` (a List of three Expr), or one vector: `(x, y, z)` or a
+  /// variable holding one (a [VectorArg]).
+  Object _point() {
+    final Expr x = _expr();
+    if (!_isSym(',')) {
+      if (x is VectorLit || x is Variable) return VectorArg(x);
+      throw _err("expected ',' but found $_cur");
+    }
+    _expectSym(',');
+    final Expr y = _expr();
+    _expectSym(',');
+    return <Expr>[x, y, _expr()];
   }
 
   Stmt _if() {
@@ -463,6 +491,10 @@ class Parser {
 
       case 'create':
         _next();
+        if (_cur.type == TokenType.word) {
+          final CommandParse? form = _registry.form('create', _cur.lower);
+          if (form != null) return form(CommandParser._(this), line);
+        }
         final String? kind = _partKind(_cur.lower);
         if (_cur.type != TokenType.word || kind == null) {
           throw _err("expected 'card', 'button' or 'field' but found $_cur");
@@ -471,6 +503,10 @@ class Parser {
         return Create(line, kind, _atEnd ? null : _expr());
       case 'delete':
         _next();
+        if (_cur.type == TokenType.word) {
+          final CommandParse? form = _registry.form('delete', _cur.lower);
+          if (form != null) return form(CommandParser._(this), line);
+        }
         if (_atChunkStart()) {
           return DeleteText(line, _textTarget());
         }
@@ -525,7 +561,12 @@ class Parser {
         return Wait(line, 'time', amount: amount, unit: unit);
     }
 
-    if (t.type == TokenType.word && !_reserved.contains(t.lower)) {
+    if (t.type == TokenType.word) {
+      final CommandParse? command = _registry.command(t.lower);
+      if (command != null) return command(CommandParser._(this), line);
+    }
+
+    if (t.type == TokenType.word && !_isReserved(t.lower)) {
       _next();
       final List<Expr> args = <Expr>[];
       if (!_atEnd) {
@@ -541,6 +582,18 @@ class Parser {
 
   Stmt _set() {
     final int line = _next().line; // set
+    final int start = _p;
+    final CommandParse? fallback = _registry.fallback('set');
+    try {
+      return _setBase(line);
+    } on ParseError {
+      if (fallback == null) rethrow;
+      _p = start;
+      return fallback(CommandParser._(this), line);
+    }
+  }
+
+  Stmt _setBase(int line) {
     _accept('the');
     final Token p = _cur;
     if (p.type != TokenType.word || !_properties.contains(p.lower)) {
@@ -729,7 +782,7 @@ class Parser {
       case TokenType.symbol:
         return t.text == '(';
       case TokenType.word:
-        return !_reserved.contains(t.lower) || t.lower == 'the';
+        return !_isReserved(t.lower) || t.lower == 'the';
       default:
         return false;
     }
@@ -951,6 +1004,15 @@ class Parser {
         if (t.text == '(') {
           _next();
           final Expr e = _expr();
+          if (_isSym(',')) {
+            final List<Expr> parts = <Expr>[e];
+            while (_acceptSym(',')) {
+              parts.add(_expr());
+            }
+            if (parts.length > 4) throw _err('a vector has at most four numbers');
+            _expectSym(')');
+            return VectorLit(parts);
+          }
           _expectSym(')');
           return e;
         }
@@ -1026,12 +1088,12 @@ class Parser {
       _next();
       return FuncCall(t.text, <Expr>[_factor()]);
     }
-    if (_isSym('(', 1) && (!_reserved.contains(l) || _theFunctions.contains(l))) {
+    if (_isSym('(', 1) && (!_isReserved(l) || _theFunctions.contains(l))) {
       _next();
       return FuncCall(t.text, _callArgs());
     }
 
-    if (_reserved.contains(l)) throw _err('unexpected $t');
+    if (_isReserved(l)) throw _err('unexpected $t');
     _next();
     return Variable(t.text);
   }
@@ -1108,4 +1170,51 @@ class Parser {
         return NumberOf(what, source: _factor());
     }
   }
+}
+
+/// What a registered command may use to read its arguments. A command's parse
+/// function starts on its first word (for a form of a base command, on the word
+/// after the command: `cube` in `create cube`) and must consume the whole
+/// statement except the line end.
+class CommandParser {
+  CommandParser._(this._p);
+
+  final Parser _p;
+
+  /// Consumes the current word and returns it in lower case.
+  String word() {
+    final Token t = _p._cur;
+    if (t.type != TokenType.word) throw _p._err('expected a word but found $t');
+    _p._next();
+    return t.lower;
+  }
+
+  /// The current token as text, for error messages.
+  String get current => '${_p._cur}';
+
+  /// True at the end of the line.
+  bool get atEnd => _p._atEnd;
+
+  /// True when the next token is a word.
+  bool get atWord => _p._cur.type == TokenType.word;
+
+  bool isWord(String w, [int k = 0]) => _p._isWord(w, k);
+  bool isSym(String s, [int k = 0]) => _p._isSym(s, k);
+
+  /// Consumes the word [w] if it is next.
+  bool accept(String w) => _p._accept(w);
+  bool acceptSym(String s) => _p._acceptSym(s);
+
+  /// Like [accept] but a parse error if [w] is not next.
+  void expect(String w) => _p._expect(w);
+  void expectSym(String s) => _p._expectSym(s);
+
+  /// One expression.
+  Expr expr() => _p._expr();
+
+  /// A vector argument: `x, y, z`, `(x, y, z)` or a variable. The result goes
+  /// straight into an `Op`'s args.
+  Object point() => _p._point();
+
+  ParseError error(String message) => _p._err(message);
 }

@@ -17,10 +17,10 @@ PROPERTY   += 'location' | 'rotation' | 'scale' | 'dimensions' ;
 (* object "Eye"    object id 3 *)
 blenderObject ::= 'object' ( 'id' factor | factor ) ;
 
-(* create cube named "Eye" at 0,0,0 *)
-createShapeCmd ::= 'create' shape ( 'named' expr )? ( 'at' point )? ;
+(* create cube "Eye" at 0,0,0 *)
+createShapeCmd ::= 'create' shape ( expr )? ( 'at' point )? ;
 shape          ::= 'cube' | 'sphere' | 'plane' | 'cylinder' | 'cone' | 'camera' | 'light' ;
-point          ::= expr ',' expr ',' expr ;
+point          ::= expr ',' expr ',' expr | vector ;
 
 (* move object "Eye" to 0,0,1     move object "Eye" by 0,0,1 *)
 moveCmd        ::= 'move' blenderObject ( 'to' | 'by' ) point ;
@@ -32,3 +32,28 @@ renderCmd      ::= 'render' ( 'to' expr )? ;
 
 (* Base's `delete` already accepts any `object`, so `delete object "Eye"` needs
    no rule here. `set the location of object "Eye" to ...` is base's `set`. *)
+
+(* set the bbone_segments of bone "Upper" of armature "ArmRig" to 8
+   set location of object "Eye" to (0, 0, 1.5)
+   The path runs from the thing outward. A property name of several words joins
+   with '_'. Tried only when the base `set` form does not parse. *)
+setPropertyCmd ::= 'set' 'the'? WORD+ ( 'of' WORD expr )+ 'to' expr ;
+
+(* run operator object.modifier_add on object "Arm" with type "SUBSURF", levels 2
+   run operator armature bone primitive add          (spaces: module, then name)
+   `on` makes the thing active and selected for the call. *)
+runOperatorCmd ::= 'run' 'operator' opId ( 'on' WORD expr )? ( 'with' namedValue ( ',' namedValue )* )? ;
+opId           ::= WORD ( '.' WORD | WORD )+ ;
+namedValue     ::= WORD expr ;
+
+(* select "Arm"      select also object "Hand"      select none      make "Arm" active *)
+selectCmd ::= 'select' ( 'none' | 'also'? 'object'? expr ) ;
+makeCmd   ::= 'make' 'object'? expr 'active' ;
+
+(* parent "Hand" to "Arm"
+   parent object "Body" to object "Rig" as automatic weights keeping transform
+   parent "Cap" to "Rig" as bone "Upper"
+   The type is the Blender parent_set type in words: object (default), armature,
+   automatic weights, envelope weights, empty groups, bone, ... *)
+parentCmd   ::= 'parent' 'object'? expr 'to' 'object'? expr ( 'as' WORD+ ( expr )? )? ( 'keeping' 'transform' )? ;
+unparentCmd ::= 'unparent' 'object'? expr ( 'keeping' 'transform' )? ;

@@ -4,4 +4,5 @@ library;
 export 'src/core/core.dart';
 export 'src/extensions/blender.dart';
 export 'src/extensions/d4m.dart';
+export 'src/standard.dart';
 export 'src/version.dart';

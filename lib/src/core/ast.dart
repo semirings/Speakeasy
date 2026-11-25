@@ -39,6 +39,13 @@ final class Literal extends Expr {
   final Object value;
 }
 
+/// `(x, y, z)`: two to four numbers. Its value is the text "x,y,z", so it
+/// works with `item`, `put` and the item delimiter like any other text.
+final class VectorLit extends Expr {
+  const VectorLit(this.parts);
+  final List<Expr> parts;
+}
+
 final class Variable extends Expr {
   const Variable(this.name);
   final String name;
@@ -267,6 +274,16 @@ final class Create extends Stmt {
   final Expr? name;
 }
 
+/// A 3D-scene command for the Blender extension: create, move, rotate, scale,
+/// delete or render. [args] values are an [Expr], a `List<Expr>` (a point) or
+/// a plain String (a mode or shape word). The runtime evaluates them and hands
+/// the result to [Io.operate]; Speakeasy itself never talks to Blender.
+final class Op extends Stmt {
+  const Op(super.line, this.op, this.args);
+  final String op;
+  final Map<String, Object> args;
+}
+
 final class DeleteObject extends Stmt {
   const DeleteObject(super.line, this.target);
   final ObjectRef target;
@@ -390,4 +407,46 @@ final class Repeat extends Stmt {
   final Expr? from;
   final Expr? to;
   final bool down;
+}
+
+/// An `Op` argument that is one expression holding a vector ("1,2,3"), such
+/// as `(1, 2, 3)` or a variable. The runtime turns it into three numbers.
+final class VectorArg {
+  const VectorArg(this.expr);
+  final Expr expr;
+}
+
+/// An `Op` argument holding a typed value: a number stays a number, a boolean a
+/// boolean, a vector literal three numbers, anything else text.
+final class ValueArg {
+  const ValueArg(this.expr);
+  final Expr expr;
+}
+
+/// One step of a path `kind "name"`, as in `bone "Upper"` or `object "Arm"`.
+final class PathStep {
+  const PathStep(this.kind, this.name);
+  final String kind;
+  final Expr name;
+}
+
+/// An `Op` argument naming something by a chain of steps, innermost first:
+/// `bone "Upper" of armature "ArmRig"`.
+final class PathArg {
+  const PathArg(this.steps);
+  final List<PathStep> steps;
+}
+
+/// One `name value` pair of `with ...`.
+final class NamedValue {
+  const NamedValue(this.name, this.expr);
+  final String name;
+  final Expr expr;
+}
+
+/// An `Op` argument holding named, typed values (see [ValueArg]); the runtime
+/// turns it into a map in the order written.
+final class NamedArg {
+  const NamedArg(this.values);
+  final List<NamedValue> values;
 }

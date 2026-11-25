@@ -14,6 +14,7 @@ import 'ast.dart';
 import 'errors.dart';
 import 'host.dart';
 import 'parser.dart';
+import 'registry.dart';
 import 'values.dart';
 
 /// What scripts can ask of the user interface. The defaults do nothing, so a
@@ -36,6 +37,12 @@ class Io {
   Future<void> save(HostObject card) async {}
 
   void showMessageBox(bool show) {}
+
+  /// A 3D-scene command (Blender extension): `op` is create, move, rotate,
+  /// scale, delete or render; the other keys are the plain-data arguments
+  /// (see Op in ast.dart). Returns a short summary for `the result`.
+  Future<String> operate(Map<String, Object?> op) async =>
+      throw ScriptError('there is no 3D application connected');
 }
 
 /// An ordered set of references to cards, with a cursor, made by
@@ -135,10 +142,12 @@ class Runtime {
   Runtime(
     this.root, {
     this.io = const Io(),
+    CommandRegistry? commands,
     this.maxSteps = 1000000,
     DateTime Function()? clock,
     math.Random? random,
-  })  : _clock = clock ?? DateTime.now,
+  })  : commands = commands ?? CommandRegistry.none,
+        _clock = clock ?? DateTime.now,
         _random = random ?? math.Random() {
     currentStack = _firstChildOfKind(root, 'stack');
     currentCard = currentStack == null ? null : _firstChildOfKind(currentStack!, 'card');
@@ -147,6 +156,10 @@ class Runtime {
   /// The application object (top of the message path).
   final HostObject root;
   Io io;
+
+  /// The commands extensions add (see [CommandRegistry]); scripts are parsed
+  /// with it. Empty means base commands only.
+  final CommandRegistry commands;
 
   /// A script that runs more than this many statements is stopped.
   final int maxSteps;
@@ -188,7 +201,7 @@ class Runtime {
   /// [me] defaults to the current card.
   Future<void> run(String source, {HostObject? me}) async {
     final HostObject owner = me ?? currentCard ?? root;
-    final List<Stmt> body = Parser.parseStatements(source);
+    final List<Stmt> body = Parser.parseStatements(source, registry: commands);
     _steps = 0;
     try {
       await _exec(body, _Frame(owner, owner, 'message box', const <Object?>[]));
@@ -272,7 +285,7 @@ class Runtime {
     final _Cached? c = _cache[o];
     if (c != null && c.source == src) return c.script;
     try {
-      final Script s = Parser.parseScript(src);
+      final Script s = Parser.parseScript(src, registry: commands);
       _cache[o] = _Cached(src, s);
       return s;
     } on ParseError catch (e) {
@@ -356,7 +369,7 @@ class Runtime {
   }
 
   Future<Object?> _evalSource(String source, _Frame f) async {
-    final List<Stmt> s = Parser.parseStatements('get $source');
+    final List<Stmt> s = Parser.parseStatements('get $source', registry: commands);
     if (s.length != 1 || s.first is! Get) {
       throw ScriptError('"$source" is not an expression');
     }
@@ -427,6 +440,8 @@ class Runtime {
         await _drop(d, f);
       case Sort so:
         await _sort(so, f);
+      case Op o:
+        await _op(o, f);
       case Create c:
         await _create(c, f);
       case DeleteObject d:
@@ -462,7 +477,7 @@ class Runtime {
       case Wait w:
         await _wait(w, f);
       case Do d:
-        await _exec(Parser.parseStatements(toStr(await _eval(d.source, f))), f);
+        await _exec(Parser.parseStatements(toStr(await _eval(d.source, f)), registry: commands), f);
       case ExitRepeat _:
         throw _ExitRepeat();
       case ExitHandler _:
@@ -1097,6 +1112,61 @@ class Runtime {
 
   // ---------------------------------------------------- create and delete
 
+  Future<void> _op(Op o, _Frame f) async {
+    final Map<String, Object?> m = <String, Object?>{'op': o.op};
+    for (final MapEntry<String, Object> e in o.args.entries) {
+      final Object v = e.value;
+      if (v is String) {
+        m[e.key] = v;
+      } else if (v is ValueArg) {
+        m[e.key] = await _typed(v.expr, f);
+      } else if (v is NamedArg) {
+        m[e.key] = <String, Object>{
+          for (final NamedValue nv in v.values) nv.name: await _typed(nv.expr, f)
+        };
+      } else if (v is PathArg) {
+        m[e.key] = <Map<String, String>>[
+          for (final PathStep st in v.steps)
+            <String, String>{'kind': st.kind, 'name': toStr(await _eval(st.name, f))}
+        ];
+      } else if (v is VectorArg) {
+        m[e.key] = _vector(toStr(await _eval(v.expr, f)));
+      } else if (v is List<Expr>) {
+        m[e.key] = <double>[for (final Expr x in v) toNum(await _eval(x, f))];
+      } else if (e.key == 'factor') {
+        m[e.key] = toNum(await _eval(v as Expr, f));
+      } else {
+        m[e.key] = toStr(await _eval(v as Expr, f));
+      }
+    }
+    _flush();
+    result = await io.operate(m);
+    _touch();
+  }
+
+  /// The value of [e] keeping its type: number, boolean, text, or for a vector
+  /// literal a list of numbers.
+  Future<Object> _typed(Expr e, _Frame f) async {
+    if (e is VectorLit) {
+      return <double>[for (final Expr x in e.parts) toNum(await _eval(x, f))];
+    }
+    final Object? v = await _eval(e, f);
+    if (v is int) return v.toDouble();
+    if (v is double || v is bool) return v!;
+    return toStr(v);
+  }
+
+  /// "x,y,z" as three numbers.
+  List<double> _vector(String text) {
+    final List<double> out = <double>[
+      for (final String part in text.split(',')) tryNum(part) ?? double.nan
+    ];
+    if (out.length != 3 || out.any((double d) => d.isNaN)) {
+      throw ScriptError('"$text" is not three numbers like 1, 2, 3');
+    }
+    return out;
+  }
+
   Future<void> _create(Create c, _Frame f) async {
     final String name = c.name == null ? '' : toStr(await _eval(c.name!, f));
     if (c.kind == 'card') {
@@ -1204,6 +1274,10 @@ class Runtime {
         return l.value;
       case Variable v:
         return _getVar(v.name, f);
+      case VectorLit v:
+        return <String>[
+          for (final Expr x in v.parts) formatNumber(toNum(await _eval(x, f)))
+        ].join(',');
       case Binary b:
         return _binary(b, f);
       case Unary u:

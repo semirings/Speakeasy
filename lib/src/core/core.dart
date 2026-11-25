@@ -9,5 +9,6 @@ export 'errors.dart';
 export 'host.dart';
 export 'lexer.dart';
 export 'parser.dart';
+export 'registry.dart';
 export 'runtime.dart';
 export 'values.dart';

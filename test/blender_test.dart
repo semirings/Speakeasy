@@ -1,0 +1,237 @@
+import 'package:speakeasy/speakeasy.dart';
+import 'package:test/test.dart';
+
+class SceneIo extends Io {
+  final List<Map<String, Object?>> ops = <Map<String, Object?>>[];
+
+  @override
+  Future<String> operate(Map<String, Object?> op) async {
+    ops.add(op);
+    return 'ok ${ops.length}';
+  }
+}
+
+void main() {
+  late Runtime rt;
+  late SceneIo io;
+
+  setUp(() {
+    final BaseHostObject app = BaseHostObject('app', 'Whetstone');
+    final BaseHostObject stack = BaseHostObject('stack', 'S');
+    app.add(stack);
+    stack.add(BaseHostObject('card', 'c'));
+    rt = Runtime(app, commands: standardCommands());
+    io = SceneIo();
+    rt.io = io;
+  });
+
+  test('create a shape, with and without name and position', () async {
+    await rt.run('create sphere "Eye" at 1, 2, -3\ncreate cube\ncreate light at 0,0,5');
+    expect(io.ops, <Map<String, Object?>>[
+      <String, Object?>{'op': 'create', 'shape': 'sphere', 'name': 'Eye', 'at': <double>[1, 2, -3]},
+      <String, Object?>{'op': 'create', 'shape': 'cube'},
+      <String, Object?>{'op': 'create', 'shape': 'light', 'at': <double>[0, 0, 5]},
+    ]);
+    expect(rt.result, 'ok 3');
+  });
+
+  test('create card is still the base command', () async {
+    await rt.run('create card "X"');
+    expect(io.ops, isEmpty);
+    expect(rt.currentCard!.name, 'X');
+  });
+
+  test('move, rotate, scale', () async {
+    await rt.run('move "Eye" to 1,2,3\nrotate object "Eye" by 0,0,90\nscale "Eye" by 2\nscale "Eye" to 1,1,2');
+    expect(io.ops[0], <String, Object?>{'op': 'move', 'object': 'Eye', 'mode': 'to', 'point': <double>[1, 2, 3]});
+    expect(io.ops[1], <String, Object?>{'op': 'rotate', 'object': 'Eye', 'mode': 'by', 'point': <double>[0, 0, 90]});
+    expect(io.ops[2], <String, Object?>{'op': 'scale', 'object': 'Eye', 'mode': 'by', 'factor': 2.0});
+    expect(io.ops[3]['point'], <double>[1, 1, 2]);
+  });
+
+  test('expressions work in arguments', () async {
+    await rt.run('put 4 into x\nmove "A" by x * 2, 0, x');
+    expect(io.ops.single['point'], <double>[8, 0, 4]);
+  });
+
+  test('a vector literal works as a position', () async {
+    await rt.run('create cube "A" at (1, 2, 3)\nput (0, 0, 90) into r\nrotate "A" by r\nmove "A" to (4, 0, 1)');
+    expect(io.ops[0]['at'], <double>[1, 2, 3]);
+    expect(io.ops[1], <String, Object?>{'op': 'rotate', 'object': 'A', 'mode': 'by', 'point': <double>[0, 0, 90]});
+    expect(io.ops[2]['point'], <double>[4, 0, 1]);
+  });
+
+  test('a vector is text: item works on it', () async {
+    await rt.run('put (4, 5, 6) into v\nput item 2 of v into n');
+    expect(await rt.evaluate('n'), '5');
+    expect(await rt.evaluate('v'), '4,5,6');
+  });
+
+  test('a vector needs exactly three numbers where a point is wanted', () async {
+    await expectLater(() => rt.run('move "A" to (1, 2)'), throwsA(isA<ScriptError>()));
+    await expectLater(() => rt.run('put 7 into q\nmove "A" to q'), throwsA(isA<ScriptError>()));
+    expect(() => Parser.parseStatements('put (1,2,3,4,5) into v'), throwsA(isA<ParseError>()));
+  });
+
+  group('set the property of ...', () {
+    test('a path from the thing outward, typed value', () async {
+      await rt.run('set the bbone_segments of bone "Upper" of armature "ArmRig" to 8');
+      expect(io.ops.single, <String, Object?>{
+        'op': 'set',
+        'property': 'bbone_segments',
+        'path': <Map<String, String>>[
+          <String, String>{'kind': 'bone', 'name': 'Upper'},
+          <String, String>{'kind': 'armature', 'name': 'ArmRig'},
+        ],
+        'value': 8.0,
+      });
+    });
+
+    test('text, boolean, vector values; spaces in the property; no "the"', () async {
+      await rt.run('set the display type of armature "R" to "BBONE"\n'
+          'set use_deform of bone "B" of armature "R" to true\n'
+          'set location of object "Eye" to (0, 0, 1.5)');
+      expect(io.ops[0]['value'], 'BBONE');
+      expect(io.ops[0]['property'], 'display_type');
+      expect(io.ops[1]['value'], true);
+      expect(io.ops[2]['value'], <double>[0, 0, 1.5]);
+      expect(io.ops[2]['path'], <Map<String, String>>[
+        <String, String>{'kind': 'object', 'name': 'Eye'}
+      ]);
+    });
+
+    test('expressions in names and values', () async {
+      await rt.run('put 2 into n\nset segments of bone "B" to n * 4');
+      expect(io.ops.single['value'], 8.0);
+    });
+
+    test('base set still works and wins for base properties', () async {
+      await rt.run('set the name of card 1 to "Z"');
+      expect(io.ops, isEmpty);
+      expect(rt.currentCard!.name, 'Z');
+    });
+
+    test('bad forms are parse errors', () {
+      for (final String s in <String>[
+        'set the thing to 5',
+        'set of object "A" to 5',
+        'set size of object "A"',
+        'set size of "A" to 5',
+      ]) {
+        expect(() => Parser.parseStatements(s, registry: standardCommands()),
+            throwsA(isA<ParseError>()), reason: s);
+      }
+    });
+
+    test('without Blender a non-base property is still an error', () {
+      expect(() => Parser.parseStatements('set size of object "A" to 5'),
+          throwsA(isA<ParseError>()));
+    });
+  });
+
+  group('run operator', () {
+    test('id, on, with: typed arguments in order', () async {
+      await rt.run('run operator object.modifier_add on object "Arm" with type "SUBSURF", levels 2, use_x true, offset (0, 1, 0)');
+      expect(io.ops.single, <String, Object?>{
+        'op': 'operator',
+        'id': 'object.modifier_add',
+        'on': <Map<String, String>>[
+          <String, String>{'kind': 'object', 'name': 'Arm'}
+        ],
+        'args': <String, Object?>{
+          'type': 'SUBSURF',
+          'levels': 2.0,
+          'use_x': true,
+          'offset': <double>[0, 1, 0],
+        },
+      });
+    });
+
+    test('no arguments; spaced id; expressions', () async {
+      await rt.run('run operator object.select_all\nrun operator armature bone primitive add\n'
+          'put 3 into n\nrun operator mesh.subdivide with number_cuts n + 1');
+      expect(io.ops[0], <String, Object?>{'op': 'operator', 'id': 'object.select_all'});
+      expect(io.ops[1]['id'], 'armature.bone_primitive_add');
+      expect((io.ops[2]['args'] as Map)['number_cuts'], 4.0);
+    });
+
+    test('bad forms are parse errors', () {
+      for (final String s in <String>[
+        'run operator',
+        'run operator object',
+        'run operator a.b.c',
+        'run object.select_all',
+        'run operator a.b with',
+        'run operator a.b with x',
+        'run operator a.b on "Arm"',
+      ]) {
+        expect(() => Parser.parseStatements(s, registry: standardCommands()),
+            throwsA(isA<ParseError>()), reason: s);
+      }
+    });
+  });
+
+  group('select, make active, parent', () {
+    test('select, also, none; make active', () async {
+      await rt.run('select "A"\nselect also object "B"\nselect none\nmake object "B" active\nmake "C" active');
+      expect(io.ops[0], <String, Object?>{'op': 'select', 'mode': 'replace', 'object': 'A'});
+      expect(io.ops[1], <String, Object?>{'op': 'select', 'mode': 'add', 'object': 'B'});
+      expect(io.ops[2], <String, Object?>{'op': 'select', 'mode': 'none'});
+      expect(io.ops[3], <String, Object?>{'op': 'activate', 'object': 'B'});
+      expect(io.ops[4]['object'], 'C');
+    });
+
+    test('parent forms', () async {
+      await rt.run('parent "Hand" to "Arm"\n'
+          'parent object "Body" to object "Rig" as automatic weights keeping transform\n'
+          'parent "Cap" to "Rig" as bone "Upper"\n'
+          'unparent "Hand"\nunparent object "Body" keeping transform');
+      expect(io.ops[0], <String, Object?>{'op': 'parent', 'child': 'Hand', 'parent': 'Arm', 'type': 'object'});
+      expect(io.ops[1], <String, Object?>{
+        'op': 'parent', 'child': 'Body', 'parent': 'Rig', 'type': 'automatic_weights', 'keep_transform': true});
+      expect(io.ops[2], <String, Object?>{
+        'op': 'parent', 'child': 'Cap', 'parent': 'Rig', 'type': 'bone', 'bone': 'Upper'});
+      expect(io.ops[3], <String, Object?>{'op': 'unparent', 'object': 'Hand'});
+      expect(io.ops[4], <String, Object?>{'op': 'unparent', 'object': 'Body', 'keep_transform': true});
+    });
+
+    test('bad forms are parse errors', () {
+      for (final String s in <String>[
+        'select',
+        'select also',
+        'make "A"',
+        'parent "A"',
+        'parent "A" to',
+        'parent "A" to "B" as',
+        'parent "A" to "B" keeping',
+        'unparent',
+      ]) {
+        expect(() => Parser.parseStatements(s, registry: standardCommands()),
+            throwsA(isA<ParseError>()), reason: s);
+      }
+    });
+  });
+
+  test('delete object and render', () async {
+    await rt.run('delete object "Eye"\nrender\nrender to "a.png"');
+    expect(io.ops[0], <String, Object?>{'op': 'delete', 'object': 'Eye'});
+    expect(io.ops[1], <String, Object?>{'op': 'render'});
+    expect(io.ops[2], <String, Object?>{'op': 'render', 'to': 'a.png'});
+  });
+
+  test('bad forms are parse errors', () {
+    for (final String s in <String>[
+      'move "A" 1,2,3',
+      'move "A" to 1,2',
+      'rotate "A" by 5',
+      'create sphere at 1,2',
+    ]) {
+      expect(() => Parser.parseStatements(s, registry: standardCommands()), throwsA(isA<ParseError>()), reason: s);
+    }
+  });
+
+  test('without a connected application the error is plain', () async {
+    rt.io = const Io();
+    await expectLater(() => rt.run('create cube'), throwsA(isA<ScriptError>()));
+  });
+}
