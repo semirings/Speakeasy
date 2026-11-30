@@ -11,7 +11,7 @@
    ============================================================================ *)
 
 object     += blenderObject ;
-command    += createShapeCmd | moveCmd | rotateCmd | scaleCmd | renderCmd ;
+command    += createShapeCmd | moveCmd | rotateCmd | scaleCmd | renderCmd | drawCmd ;
 PROPERTY   += 'location' | 'rotation' | 'scale' | 'dimensions' ;
 
 (* object "Eye"    object id 3 *)
@@ -47,7 +47,7 @@ opId           ::= WORD ( '.' WORD | WORD )+ ;
 namedValue     ::= WORD expr ;
 
 (* select "Arm"      select also object "Hand"      select none      make "Arm" active *)
-selectCmd ::= 'select' ( 'none' | 'also'? 'object'? expr ) ;
+selectCmd ::= 'select' ( 'none' | ( 'also' | 'without' )? ( 'object'? expr | selectElements ) ) ;
 makeCmd   ::= 'make' 'object'? expr 'active' ;
 
 (* parent "Hand" to "Arm"
@@ -56,4 +56,25 @@ makeCmd   ::= 'make' 'object'? expr 'active' ;
    The type is the Blender parent_set type in words: object (default), armature,
    automatic weights, envelope weights, empty groups, bone, ... *)
 parentCmd   ::= 'parent' 'object'? expr 'to' 'object'? expr ( 'as' WORD+ ( expr )? )? ( 'keeping' 'transform' )? ;
+(* draw stroke through (0, 0, 1), (0.5, 0.2, 1), (1, 0, 1) on layer "Outline" of object "Face" with radius 0.02
+   A Grease Pencil stroke through world-space points; each point is a vector
+   expression. The layer must already exist. *)
+drawCmd     ::= 'draw' 'stroke' 'through' expr ( ',' expr )* 'on' 'layer' expr 'of' 'object'? expr ( 'with' 'radius' expr )? ;
 unparentCmd ::= 'unparent' 'object'? expr ( 'keeping' 'transform' )? ;
+
+(* select edges of object "Arm" where along "Z"
+   select also vertices of object "Text" where boundary
+   select without faces of object "Arm" where in box (-1, -1, 0) to (1, 1, 0.5)
+   The mesh must be in edit mode. `outer boundary` and `inner boundary` wait for
+   the routine table (a rim is told from a hole by an algorithm, not a rule). *)
+selectElements ::= ( 'vertices' | 'edges' | 'faces' ) 'of' 'object'? expr 'where' rule ;
+rule           ::= 'all' | 'none' | 'boundary' | 'along' expr
+                 | 'in' 'box' point 'to' point
+                 | 'index' expr ( ',' expr )* ;
+
+(* get the bbone_segments of bone "H" of object "R"      -> it, the result
+   call routine "mesh.count" on object "Text" with element "vertices"
+   A value comes back as text: a vector as "x,y,z", a list one item per line.
+   `get` falls back to this when it is not a base expression. *)
+getPropertyCmd ::= 'get' 'the'? WORD+ ( 'of' WORD expr )+ ;
+callRoutineCmd ::= 'call' 'routine' expr ( 'on' WORD expr )? ( 'with' namedValue ( ',' namedValue )* )? ;

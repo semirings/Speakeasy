@@ -1,24 +1,21 @@
 -- Target script 3: retopologise text so it can be rigged and animated.
--- Hollow the letters, resample the outer rim to an even count with vertices
--- paired across the letter, then grid-fill. Lines ending "-- GAP n" do not exist
--- yet; see GAPS.md.
+-- Cut the letters into simple pieces, rebuild each piece's rim with evenly
+-- spaced points, then fill every piece with quads and weld the seams.
+-- Each step is a named routine in the backend, not a command; see GAPS.md.
 
-on retopoText textName, rimCount
+on retopoText textName, gap
   run operator convert on object textName with target "MESH"
-  enter edit mode on object textName
 
-  -- hollow: remove the inner edges (the holes of o, a, e ...)
-  select edges of object textName where inner boundary                -- GAP 3
-  run operator delete elements with type "EDGE"
+  -- letters with junctions or several holes (B, E, K, M, A ...) fall into pieces
+  call routine "text.split_regions" on object textName
+  put it into pieceCount
 
-  -- the algorithmic part is a named routine, not a command
-  call routine "text.resample_rim" on object textName with count rimCount   -- GAP 6
-  get the vertex count of object textName into n                            -- GAP 7
-  if n mod 2 is not 0 then
-    answer "The rim has an odd number of points. Choose an even count." with "OK"
-    exit retopoText
-  end if
+  -- every outline and hole gets evenly spaced points; cut points stay put
+  call routine "text.resample_rim" on object textName with spacing gap
+  put it into rimCount
 
-  run operator fill grid with span 4, offset 0
-  enter object mode
+  -- a piece with a hole is bridged, a piece without one is grid-filled
+  call routine "text.fill_pieces" on object textName with rows 2
+  put it into filled
+  answer "Made " & filled & " pieces of quads." with "OK"
 end retopoText

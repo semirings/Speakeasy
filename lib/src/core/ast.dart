@@ -279,9 +279,13 @@ final class Create extends Stmt {
 /// a plain String (a mode or shape word). The runtime evaluates them and hands
 /// the result to [Io.operate]; Speakeasy itself never talks to Blender.
 final class Op extends Stmt {
-  const Op(super.line, this.op, this.args);
+  const Op(super.line, this.op, this.args, {this.intoIt = false});
   final String op;
   final Map<String, Object> args;
+
+  /// True for a command that reads something back (`get the ... of ...`,
+  /// `call routine ...`): its reply is also put into `it`, as `get` does.
+  final bool intoIt;
 }
 
 final class DeleteObject extends Stmt {
@@ -414,6 +418,14 @@ final class Repeat extends Stmt {
 final class VectorArg {
   const VectorArg(this.expr);
   final Expr expr;
+}
+
+/// An `Op` argument that is a list of points, each an expression holding a
+/// vector (`(1, 2, 3)` or a variable). The runtime turns it into a list of
+/// three-number lists.
+final class PointsArg {
+  const PointsArg(this.exprs);
+  final List<Expr> exprs;
 }
 
 /// An `Op` argument holding a typed value: a number stays a number, a boolean a

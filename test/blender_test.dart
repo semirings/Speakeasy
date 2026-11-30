@@ -121,6 +121,21 @@ void main() {
       expect(rt.currentCard!.name, 'Z');
     });
 
+    test('draw stroke', () async {
+      await rt.run('put (0, 0, 1) into a\n'
+          'draw stroke through a, (0.5, 0.2, 1), (1, 0, 1) on layer "Outline" of object "Face" with radius 0.02\n'
+          'draw stroke through (0, 0, 0) on layer "L" of "Face"');
+      expect(io.ops[0], <String, Object?>{
+        'op': 'stroke',
+        'points': <List<double>>[<double>[0, 0, 1], <double>[0.5, 0.2, 1], <double>[1, 0, 1]],
+        'layer': 'Outline',
+        'object': 'Face',
+        'radius': 0.02,
+      });
+      expect(io.ops[1]['points'], <List<double>>[<double>[0, 0, 0]]);
+      expect(io.ops[1].containsKey('radius'), isFalse);
+    });
+
     test('bad forms are parse errors', () {
       for (final String s in <String>[
         'set the thing to 5',
@@ -136,6 +151,130 @@ void main() {
     test('without Blender a non-base property is still an error', () {
       expect(() => Parser.parseStatements('set size of object "A" to 5'),
           throwsA(isA<ParseError>()));
+    });
+  });
+
+  group('selecting mesh elements', () {
+    test('every rule', () async {
+      await rt.run('select edges of object "Arm" where along "Z"\n'
+          'select also vertices of "Text" where boundary\n'
+          'select without faces of object "Arm" where in box (-1, -1, 0) to (1, 1, 0.5)\n'
+          'select edges of object "Arm" where index 4, 5, 2 + 4\n'
+          'select faces of object "Arm" where all\n'
+          'select edges of object "Arm" where none');
+      expect(io.ops[0], <String, Object?>{
+        'op': 'select_elements', 'element': 'edges', 'object': 'Arm', 'mode': 'replace',
+        'rule': 'along', 'axis': 'Z'});
+      expect(io.ops[1], <String, Object?>{
+        'op': 'select_elements', 'element': 'vertices', 'object': 'Text', 'mode': 'add', 'rule': 'boundary'});
+      expect(io.ops[2], <String, Object?>{
+        'op': 'select_elements', 'element': 'faces', 'object': 'Arm', 'mode': 'remove',
+        'rule': 'box', 'min': <double>[-1, -1, 0], 'max': <double>[1, 1, 0.5]});
+      expect(io.ops[3]['indices'], <double>[4, 5, 6]);
+      expect(io.ops[4]['rule'], 'all');
+      expect(io.ops[5]['rule'], 'none');
+    });
+
+    test('inner and outer boundary', () async {
+      await rt.run('select edges of object "T" where inner boundary\n'
+          'select also vertices of object "T" where outer boundary');
+      expect(io.ops[0]['rule'], 'inner_boundary');
+      expect(io.ops[1]['rule'], 'outer_boundary');
+      expect(io.ops[1]['mode'], 'add');
+    });
+
+    test('a box can be written as bare numbers or variables', () async {
+      await rt.run('put (0, 0, 0) into lo\nselect vertices of object "A" where in box lo to 1, 2, 3');
+      expect(io.ops.single['min'], <double>[0, 0, 0]);
+      expect(io.ops.single['max'], <double>[1, 2, 3]);
+    });
+
+    test('objects can be taken out of the selection too', () async {
+      await rt.run('select without object "A"\nselect without "B"');
+      expect(io.ops[0], <String, Object?>{'op': 'select', 'mode': 'remove', 'object': 'A'});
+      expect(io.ops[1]['mode'], 'remove');
+    });
+
+    test('the object forms still work', () async {
+      await rt.run('select "A"\nput "E" into edges\nselect also edges\nselect none');
+      expect(io.ops[0]['mode'], 'replace');
+      expect(io.ops[1], <String, Object?>{'op': 'select', 'mode': 'add', 'object': 'E'},
+          reason: 'edges without "of" is just a variable');
+      expect(io.ops[2], <String, Object?>{'op': 'select', 'mode': 'none'});
+    });
+
+    test('bad forms are parse errors', () {
+      for (final String s in <String>[
+        'select edges of object "A"',
+        'select edges of object "A" where',
+        'select edges of object "A" where sideways',
+        'select edges of object "A" where inner',
+        'select edges of object "A" where outer rim',
+        'select edges of object "A" where along',
+        'select edges of object "A" where in "x"',
+        'select edges of object "A" where in box (0,0,0)',
+        'select edges of object "A" where index',
+        'select faces of where all',
+      ]) {
+        expect(() => Parser.parseStatements(s, registry: standardCommands()),
+            throwsA(isA<ParseError>()), reason: s);
+      }
+    });
+  });
+
+  group('reading back: get and call routine', () {
+    test('get the property of a path: into it and the result', () async {
+      await rt.run('get the start handle type of bone "H" of object "R"\nput it into msg');
+      expect(io.ops.single, <String, Object?>{
+        'op': 'get',
+        'property': 'bbone_handle_type_start',
+        'path': <Map<String, String>>[
+          <String, String>{'kind': 'bone', 'name': 'H'},
+          <String, String>{'kind': 'object', 'name': 'R'},
+        ],
+      });
+      expect(rt.result, 'ok 1');
+      expect(rt.msg, 'ok 1');
+    });
+
+    test('base get is untouched', () async {
+      await rt.run('get 2 + 3\nput it into msg');
+      expect(io.ops, isEmpty);
+      expect(rt.msg, '5');
+    });
+
+    test('call routine', () async {
+      await rt.run('call routine "mesh.count" on object "Text" with element "vertices", which "selected"\n'
+          'call routine "text.resample_rim"\nput it into msg');
+      expect(io.ops[0], <String, Object?>{
+        'op': 'routine',
+        'name': 'mesh.count',
+        'on': <Map<String, String>>[<String, String>{'kind': 'object', 'name': 'Text'}],
+        'args': <String, Object?>{'element': 'vertices', 'which': 'selected'},
+      });
+      expect(io.ops[1], <String, Object?>{'op': 'routine', 'name': 'text.resample_rim'});
+      expect(rt.msg, 'ok 2');
+    });
+
+    test('other commands leave it alone', () async {
+      await rt.run('put "mine" into it\ncreate cube\nput it into msg');
+      expect(rt.msg, 'mine');
+    });
+
+    test('bad forms are parse errors', () {
+      for (final String s in <String>[
+        'call',
+        'call "mesh.count"',
+        'call routine',
+        'call routine "x" on',
+        'call routine "x" with',
+        'call routine "x" with a',
+        'get the thing of',
+        'get the thing of bone',
+      ]) {
+        expect(() => Parser.parseStatements(s, registry: standardCommands()),
+            throwsA(isA<ParseError>()), reason: s);
+      }
     });
   });
 

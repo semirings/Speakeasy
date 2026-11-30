@@ -10,7 +10,7 @@ on faceLayer faceName
   set the stroke placement of toolsettings of scene "Scene" to "SURFACE"
 
   -- one stroke: a centreline through points, with a width
-  draw stroke through (0, 0, 1), (0.5, 0.2, 1), (1, 0, 1) on layer "Outline" of object "FaceDraw" with radius 0.02   -- GAP 4
+  draw stroke through (0, 0, 1), (0.5, 0.2, 1), (1, 0, 1) on layer "Outline" of object "FaceDraw" with radius 0.02
   run operator project strokes on object "FaceDraw" with type "SURFACE"
 
   -- lines found by Blender from the mesh itself

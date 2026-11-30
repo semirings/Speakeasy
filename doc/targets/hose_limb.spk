@@ -6,7 +6,7 @@
 on hoseLimb meshName, rigName, shoulder, wrist
   -- 1. cut the mesh across the bend first, so it has edges to bend along
   enter edit mode on object meshName
-  select edges of object meshName where loop across "Z"               -- GAP 3
+  select edges of object meshName where along "Z"
   run operator subdivide with number_cuts 3
   enter object mode
 

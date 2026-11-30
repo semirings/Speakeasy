@@ -462,7 +462,15 @@ class Parser {
 
       case 'get':
         _next();
-        return Get(line, _expr());
+        final int start = _p;
+        final CommandParse? fallback = _registry.fallback('get');
+        try {
+          return Get(line, _expr());
+        } on ParseError {
+          if (fallback == null) rethrow;
+          _p = start;
+          return fallback(CommandParser._(this), line);
+        }
       case 'put':
         _next();
         final Expr value = _expr();

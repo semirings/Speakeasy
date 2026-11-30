@@ -1131,6 +1131,10 @@ class Runtime {
         ];
       } else if (v is VectorArg) {
         m[e.key] = _vector(toStr(await _eval(v.expr, f)));
+      } else if (v is PointsArg) {
+        m[e.key] = <List<double>>[
+          for (final Expr x in v.exprs) _vector(toStr(await _eval(x, f)))
+        ];
       } else if (v is List<Expr>) {
         m[e.key] = <double>[for (final Expr x in v) toNum(await _eval(x, f))];
       } else if (e.key == 'factor') {
@@ -1141,6 +1145,7 @@ class Runtime {
     }
     _flush();
     result = await io.operate(m);
+    if (o.intoIt) _setVar('it', result, f);
     _touch();
   }
 

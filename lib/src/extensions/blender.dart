@@ -19,11 +19,13 @@ const Set<String> blenderShapes = <String>{
 ///   `delete object "name"`
 ///   `move|rotate|scale ["object"] "name" to|by x, y, z | (x, y, z)`  (scale also `by 2`)
 ///   `render [to "file"]`
-///   `select [also] [object] "name"` | `select none`; `make [object] "name" active`
+///   `select [also|without] [object] "name"` | `select none`; `make [object] "name" active`
+///   `select [also|without] vertices|edges|faces of [object] "name" where all|none|boundary|along "Z"|in box (a) to (b)|index n, n`
 ///   `parent [object] "c" to [object] "p" [as <type>] [keeping transform]`; `unparent [object] "c" [keeping transform]`
 ///   `run operator <module>.<name> [on <kind> "name"] [with <name> <value>, ...]`
 ///   `set [the] <property> of <kind> "name" [of <kind> "name"] to <value> | <kind> "name" | nothing`
 ///   `enter edit|pose|object|... mode [on <kind> "name"]`
+///   `get [the] <property> of <kind> "name" ...` (into `it`); `call routine "name" [on ...] [with a v, ...]`
 void registerBlender(CommandRegistry registry) {
   for (final String shape in blenderShapes) {
     registry.addForm('create', shape, _createShape);
@@ -34,10 +36,13 @@ void registerBlender(CommandRegistry registry) {
   }
   registry.add('render', _render);
   registry.addFallback('set', _setProperty);
+  registry.addFallback('get', _readProperty);
+  registry.add('call', _callRoutine);
   registry.add('run', _runOperator);
   registry.add('enter', _enterMode);
   registry.add('select', _select);
   registry.add('make', _makeActive);
+  registry.add('draw', _drawStroke);
   registry.add('parent', _parent);
   registry.add('unparent', _unparent);
 }
@@ -59,15 +64,72 @@ Stmt _enterMode(CommandParser p, int line) {
   return Op(line, 'mode', a);
 }
 
-/// `select [also] [object] "Eye"` or `select none`. Replaces the selection, or
-/// with `also` adds to it. Compiles to `{op: select, mode: replace|add|none, object}`.
+/// Selecting objects and mesh elements.
+///
+///   `select [also|without] [object] "Eye"`  and  `select none`
+///   `select [also|without] vertices|edges|faces of [object] "Arm" where <rule>`
+///
+/// Rules: `all`, `none`, `boundary`, `inner boundary` and `outer boundary` (the
+/// edges of holes, or of outlines, in a flat mesh such as text; vertices or
+/// edges only), `along "Z"` (edges running along an axis),
+/// `in box (x, y, z) to (x, y, z)`, `index 4, 5, 6`. Plain `select` replaces the
+/// selection, `also` adds to it, `without` takes from it. Compiles to
+/// `{op: select, mode, object}` or `{op: select_elements, element, object, rule, ...}`.
+/// Element selection needs the mesh in edit mode (`enter edit mode on object ...`).
 Stmt _select(CommandParser p, int line) {
   p.word(); // select
   if (p.accept('none')) return Op(line, 'select', <String, Object>{'mode': 'none'});
-  final bool also = p.accept('also');
+  final String mode = p.accept('also') ? 'add' : (p.accept('without') ? 'remove' : 'replace');
+  final String? next = p.peekWord();
+  if (next != null && _elements.contains(next) && p.peekWord(1) == 'of') {
+    return _selectElements(p, line, mode);
+  }
   p.accept('object');
-  return Op(line, 'select',
-      <String, Object>{'mode': also ? 'add' : 'replace', 'object': p.expr()});
+  return Op(line, 'select', <String, Object>{'mode': mode, 'object': p.expr()});
+}
+
+const Set<String> _elements = <String>{'vertices', 'edges', 'faces'};
+const Set<String> _plainRules = <String>{'all', 'none', 'boundary'};
+
+Stmt _selectElements(CommandParser p, int line, String mode) {
+  final String element = p.word();
+  p.expect('of');
+  p.accept('object');
+  final Map<String, Object> a = <String, Object>{
+    'element': element,
+    'object': p.expr(),
+    'mode': mode,
+  };
+  p.expect('where');
+  if (p.accept('along')) {
+    a['rule'] = 'along';
+    a['axis'] = p.expr();
+  } else if (p.accept('in')) {
+    p.expect('box');
+    a['rule'] = 'box';
+    a['min'] = p.point();
+    p.expect('to');
+    a['max'] = p.point();
+  } else if (p.accept('index')) {
+    a['rule'] = 'index';
+    final List<Expr> indices = <Expr>[p.expr()];
+    while (p.acceptSym(',')) {
+      indices.add(p.expr());
+    }
+    a['indices'] = indices;
+  } else if (p.isWord('inner') || p.isWord('outer')) {
+    final String which = p.word();
+    p.expect('boundary');
+    a['rule'] = '${which}_boundary';
+  } else {
+    final String rule = p.atWord ? p.word() : '';
+    if (!_plainRules.contains(rule)) {
+      throw p.error('expected a rule (all, none, boundary, inner boundary, outer boundary, '
+          "along, in box, index) but found ${rule.isEmpty ? p.current : rule}");
+    }
+    a['rule'] = rule;
+  }
+  return Op(line, 'select_elements', a);
 }
 
 /// `make [object] "Eye" active`. Compiles to `{op: activate, object}`.
@@ -106,6 +168,35 @@ Stmt _parent(CommandParser p, int line) {
     a['keep_transform'] = const ValueArg(Literal(true));
   }
   return Op(line, 'parent', a);
+}
+
+/// `draw stroke through (0, 0, 1), (0.5, 0.2, 1), (1, 0, 1) on layer "Outline"
+/// of object "Face" [with radius 0.02]`: a Grease Pencil stroke through the
+/// points (world positions). Compiles to
+/// `{op: stroke, points, layer, object, radius?}`.
+Stmt _drawStroke(CommandParser p, int line) {
+  p.word(); // draw
+  p.expect('stroke');
+  p.expect('through');
+  final List<Expr> points = <Expr>[p.expr()];
+  while (p.acceptSym(',')) {
+    points.add(p.expr());
+  }
+  p.expect('on');
+  p.expect('layer');
+  final Expr layer = p.expr();
+  p.expect('of');
+  p.accept('object');
+  final Map<String, Object> a = <String, Object>{
+    'points': PointsArg(points),
+    'layer': layer,
+    'object': p.expr(),
+  };
+  if (p.accept('with')) {
+    p.expect('radius');
+    a['radius'] = ValueArg(p.expr());
+  }
+  return Op(line, 'stroke', a);
 }
 
 /// `unparent [object] "Hand" [keeping transform]`. Compiles to
@@ -209,7 +300,9 @@ bool _startsReference(CommandParser p) {
 /// `(x, y, z)` literal becomes three numbers. A value that names a thing
 /// (`to bone "CtrlStart" of object "R"`) becomes `ref: [{kind, name}, ...]`
 /// and `to nothing` becomes `clear: true`.
-Stmt _setProperty(CommandParser p, int line) {
+/// `[the] <property words> of <kind> "name" [of <kind> "name" ...]`: the part
+/// `set` and `get` share.
+({String property, List<PathStep> path}) _propertyPath(CommandParser p) {
   p.accept('the');
   final List<String> words = <String>[];
   while (!p.atEnd && !p.isWord('of')) {
@@ -221,9 +314,44 @@ Stmt _setProperty(CommandParser p, int line) {
     path.add(_step(p));
   }
   if (path.isEmpty) throw p.error("expected 'of' but found ${p.current}");
+  return (property: blenderPropertyName(words), path: path);
+}
+
+/// `get the bbone_segments of bone "H" of object "R"`, tried when `get` is not
+/// a base expression: puts the value, as text, into `it` and `the result`.
+/// Vectors read as "x,y,z", lists as one item per line.
+Stmt _readProperty(CommandParser p, int line) {
+  final ({String property, List<PathStep> path}) r = _propertyPath(p);
+  return Op(line, 'get', <String, Object>{'property': r.property, 'path': PathArg(r.path)},
+      intoIt: true);
+}
+
+/// `call routine "mesh.count" on object "Text" with element "vertices"`:
+/// runs a named algorithm in the backend's routine table. Its value goes into
+/// `it` and `the result`. Compiles to `{op: routine, name, on?, args?}`.
+Stmt _callRoutine(CommandParser p, int line) {
+  p.word(); // call
+  p.expect('routine');
+  final Map<String, Object> a = <String, Object>{'name': p.expr()};
+  if (p.accept('on')) a['on'] = PathArg(<PathStep>[_step(p)]);
+  if (p.accept('with')) {
+    final List<NamedValue> values = <NamedValue>[];
+    do {
+      final String name = p.word();
+      values.add(NamedValue(name, p.expr()));
+    } while (p.acceptSym(','));
+    a['args'] = NamedArg(values);
+  }
+  return Op(line, 'routine', a, intoIt: true);
+}
+
+Stmt _setProperty(CommandParser p, int line) {
+  final ({String property, List<PathStep> path}) r = _propertyPath(p);
+  final String property = r.property;
+  final List<PathStep> path = r.path;
   p.expect('to');
   final Map<String, Object> a = <String, Object>{
-    'property': blenderPropertyName(words),
+    'property': property,
     'path': PathArg(path),
   };
   if (p.accept('nothing')) {
