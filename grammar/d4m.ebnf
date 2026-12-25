@@ -1,37 +1,61 @@
 (* =============================================================================
-   Speakeasy D4M extension -- EBNF   (DRAFT 1, STARTER)
+   Speakeasy D4M extension -- EBNF   (DRAFT 3, as implemented)
 
-   Adds to base.ebnf only. Every rule here is either `X += ...` on an extension
-   point of base.ebnf, or a new rule used only by those additions.
-   Compiles to an operation tree for D4M.jl (never to Julia text). The Julia
-   names are the harmonized ones in D4M.jl/doc/d4m-name-map.md.
+   Adds to base.ebnf only. Compiles to Ops that a D4mSession turns into Julia
+   statements for D4M.jl (names from D4M.jl/doc/d4m-name-map.md).
 
-   SCOPE (first version): load/save an associative array, select by key tests,
-   sum, top-N, show. Weight-space commands, masking and ontology checks are
-   later versions. Everything here is a proposal for review.
+   An array name is a bare word, case kept: A, AA, E1. It is not an expression.
+   `add`, `multiply` and `put` are base commands: the base form is tried first,
+   these forms when it is not a parse (`put` when the next word is column/row).
    ============================================================================ *)
 
-command   += loadAssocCmd | saveAssocCmd | selectAssocCmd ;
-THEFUNC   += 'rows' | 'cols' ;
-PROPERTY  += 'nnz' ;
+command   += addArraysCmd | subtractCmd | removeCmd | minusStmt | liftCmd | unliftCmd | multiplyCmd | pickCmd | sumCmd | wordsCmd | stopCmd | selectCmd ;
 
-(* load assoc from "recipes.parquet" into A         -- loadParquet / loadAA *)
-loadAssocCmd   ::= 'load' 'assoc' 'from' expr 'into' container ;
+arrayName ::= WORD ;                                   (* case kept *)
+operand   ::= arrayName | 'the' 'transpose' 'of' arrayName ;
 
-(* save assoc A to "out.parquet"                    -- saveParquet / saveAA *)
-saveAssocCmd   ::= 'save' 'assoc' container 'to' expr ;
+addArraysCmd ::= 'add' arrayName 'and' arrayName 'into' arrayName ;        (* C = A + B *)
+subtractCmd  ::= 'subtract' arrayName 'from' arrayName 'into' arrayName ;  (* C = A - B *)
+liftCmd      ::= 'lift' arrayName 'into' arrayName ;                       (* AA = @lift(A) *)
+unliftCmd    ::= 'unlift' arrayName 'into' arrayName ;                     (* A = @drop(AA) *)
+multiplyCmd  ::= 'multiply' 'elementwise'? operand 'and' operand 'into' arrayName ;
+                 (* A * B ;  transpose(A) * A -> sqin(A) ;  A * transpose(A) -> sqout(A) ;
+                    elementwise: A .* B *)
 
-(* select from A where row startsWith "phys:L12" and col is "sem:code" into B *)
-selectAssocCmd ::= 'select' 'from' container 'where' keyTest ( 'and' keyTest )*
-                   'into' container ;
-keyTest        ::= keyAxis keyOp concatExpr ;
-                   (* concatExpr, not expr: so the 'and' joining two tests is not
-                      swallowed by an expression *)
-keyAxis        ::= 'row' | 'col' | 'value' ;
-keyOp          ::= 'startsWith' | 'endsWith' | 'contains' | 'is'
-                 | 'between' concatExpr 'and' ;
-                   (* maps to StartsWith / EndsWith / Contains / Between selectors *)
+(* A column or row taken out of an array; A itself changes. *)
+removeCmd    ::= ( 'subtract' | 'sub' | 'remove' ) slice 'from' arrayName ;  (* A = A - A[:, "x,"] *)
+minusStmt    ::= arrayName '-' slice ;                                       (* A - "x" *)
+slice        ::= ( 'column' | 'col' ) expr | ':' expr        (* a column *)
+               | 'row' expr | expr ':'                       (* a row *)
+               | STRING ;                                    (* a bare string is a column *)
 
-(* the sum of A by row     the top 10 of A     the rows of A *)
-function  += 'the' 'sum' 'of' container 'by' ( 'row' | 'col' )
-           | 'the' 'top' expr 'of' container ;
+pickCmd      ::= 'put' slice 'of' arrayName 'into' arrayName ;  (* V = A[:, "x,"] *)
+                 (* the key gets D4M's trailing comma *)
+
+sumCmd       ::= 'put' 'the' 'sum' 'of' arrayName 'by' axis 'into' arrayName ;
+                 (* by col -> sum(A, 1): one total per column;  by row -> sum(A, 2).
+                    An array of strings is counted present/absent first (D4M.jl). *)
+
+wordsCmd     ::= 'put' 'the' 'words' 'of' slice 'of' arrayName 'into' arrayName ;
+                 (* W = words2col(A[:, "x,"]): D4M.jl's words2col. Rows of A stay rows; each
+                    lower-cased word of 4+ letters becomes a column "word|w", value 1.
+                    Only a column can be named: the slice must be a column; a row is an error. *)
+
+stopCmd      ::= 'remove' 'stop' 'words' 'from' arrayName ;
+                 (* W = remove_stopwords(W): drops the columns that are English stop words *)
+
+selectCmd    ::= 'select' 'from' arrayName 'where' test ( 'and' test )* 'into' arrayName ;
+                 (* B = A[rowSelector, colSelector]; an axis with no test is `:`.
+                    At most one test per axis. *)
+test         ::= axis ( 'is' operand
+                      | ( 'startsWith' | 'starts' 'with' ) operand       (* StartsWith("p") *)
+                      | ( 'endsWith'   | 'ends'   'with' ) operand       (* EndsWith("s")   *)
+                      | 'contains' operand                               (* Contains("t")   *)
+                      | 'between' operand 'and' operand ) ;              (* Between("lo","hi") *)
+axis         ::= 'row' | 'col' | 'column' ;
+                 (* operand: an expression without comparisons, `and` or `or`
+                    (CommandParser.operand), so the `and` between tests stays a joiner.
+                    `is "k"` is the one key k, written "k," as in D4M. *)
+
+(* LATER: load/save assoc, the top N of, nnz. Top-N has no D4M.jl function to
+   call, and nnz returns a number, not an array; neither is done. *)

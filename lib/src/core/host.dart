@@ -22,6 +22,12 @@ abstract class HostObject {
   /// Next object up the message path (button, card, stack, app), or null.
   HostObject? get parent;
 
+  /// Next object up the message path. Usually [parent]; an object whose
+  /// messages should pass through something that does not contain it (a card
+  /// and its background) overrides this. Containment, `delete` and the
+  /// current stack still follow [parent].
+  HostObject? get messageParent;
+
   List<HostObject> get children;
 
   /// Property names are case-insensitive. Throws [ArgumentError] if unknown.
@@ -62,6 +68,9 @@ class BaseHostObject implements HostObject {
 
   @override
   HostObject? parent;
+
+  @override
+  HostObject? get messageParent => parent;
 
   final List<BaseHostObject> _children = <BaseHostObject>[];
 

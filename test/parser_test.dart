@@ -126,6 +126,18 @@ void main() {
       expect((one('divide n by 2') as Arith).op, 'divide');
     });
 
+    test('name = expr is put expr into name', () {
+      final Put p = one('out = W') as Put;
+      expect(p.mode, 'into');
+      expect(p.target!.chunks, isEmpty);
+      expect((p.target!.base as Variable).name, 'out');
+      expect((p.value as Variable).name, 'W');
+    });
+
+    test('a reserved word cannot be assigned with =', () {
+      expect(() => stmts('card = 1'), throwsA(isA<ParseError>()));
+    });
+
     test('message send with arguments', () {
       final MessageSend m = one('clamp 1, 2, 3') as MessageSend;
       expect(m.name, 'clamp');

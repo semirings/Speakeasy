@@ -44,6 +44,7 @@ CARDS         ::= 'cards' | 'cds' ;
 FIELD         ::= 'field' | 'fld' ;
 FIELDS        ::= 'fields' | 'flds' ;
 BUTTON        ::= 'button' | 'btn' ;
+BKGND         ::= 'background' | 'bkgnd' ;
 BUTTONS       ::= 'buttons' | 'btns' ;
 CHAR          ::= 'char' | 'character' ;
 CHARS         ::= 'chars' | 'characters' ;
@@ -67,7 +68,9 @@ paramList     ::= IDENT ( ',' IDENT )* ;
 messageKey    ::= IDENT ;
 
 stmntList     ::= stmnt+ ;
-stmnt         ::= ( keywordStmnt | command | messageSend )? NL ;
+stmnt         ::= ( keywordStmnt | command | assignment | messageSend )? NL ;
+
+assignment    ::= IDENT '=' expr ;        (* same as: put expr into IDENT *)
 
 messageSend   ::= IDENT ( expr ( ',' expr )* )? ;   (* call a handler by name *)
 
@@ -160,7 +163,7 @@ PROPERTY          ::= 'id' | 'name' | 'script' | 'text' | 'visible' | 'number'
 
 (* ============================ 4. OBJECTS ================================== *)
 
-object            ::= 'me' | 'target' | 'Whetstone' | button | field | card | stack ;
+object            ::= 'me' | 'target' | 'Whetstone' | button | field | card | background | stack ;
                   (* extension point *)
 
 ordinal           ::= 'first' | 'second' | 'third' | 'fourth' | 'fifth' | 'sixth'
@@ -168,6 +171,8 @@ ordinal           ::= 'first' | 'second' | 'third' | 'fourth' | 'fifth' | 'sixth
 position          ::= 'next' | PREV | 'this' | 'last' | 'any' ;
 partRef           ::= 'id' factor | ordinal | factor ;
 
+background        ::= BKGND ( 'id' factor | factor ) ;
+                  (* background "Problem & fix": the host supplies them; it belongs to the application *)
 button            ::= BUTTON partRef ( 'of' card )? ;
 field             ::= FIELD partRef ( 'of' card )? ;
 card              ::= ( CARD ( 'id' factor | factor ) | ( position | ordinal ) CARD )
@@ -215,7 +220,7 @@ dropCmd           ::= 'drop' card ;
 sortCmd           ::= 'sort' CARDS? ( 'ascending' | 'descending' )?
                       ( 'text' | 'numeric' )? 'by' expr ;
 
-createCmd         ::= 'create' ( CARD | BUTTON | FIELD ) expr? ;
+createCmd         ::= 'create' ( CARD expr? ( 'with' BKGND expr )? | ( BUTTON | FIELD ) expr? ) ;
 deleteCmd         ::= 'delete' ( object | container ) ;
 saveCmd           ::= 'save' CARD? ;
 

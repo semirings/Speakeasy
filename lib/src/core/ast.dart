@@ -267,15 +267,18 @@ final class Sort extends Stmt {
   final String? mode;
 }
 
-/// [kind] is card, button or field.
+/// [kind] is card, button or field. Only a card may name a background.
 final class Create extends Stmt {
-  const Create(super.line, this.kind, this.name);
+  const Create(super.line, this.kind, this.name, {this.background});
   final String kind;
   final Expr? name;
+
+  /// `create card "x" with background "y"`: the background's name, or null.
+  final Expr? background;
 }
 
-/// A 3D-scene command for the Blender extension: create, move, rotate, scale,
-/// delete or render. [args] values are an [Expr], a `List<Expr>` (a point) or
+/// A command added by an extension (Blender: create, move, render...; D4M: add,
+/// lift...). [args] values are an [Expr], a `List<Expr>` (a point) or
 /// a plain String (a mode or shape word). The runtime evaluates them and hands
 /// the result to [Io.operate]; Speakeasy itself never talks to Blender.
 final class Op extends Stmt {

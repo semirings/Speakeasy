@@ -31,6 +31,21 @@ class CommandRegistry {
   final Map<String, CommandParse> _commands = <String, CommandParse>{};
   final Map<String, CommandParse> _forms = <String, CommandParse>{};
   final Map<String, CommandParse> _fallbacks = <String, CommandParse>{};
+  final Set<String> _firstFallbacks = <String>{};
+  CommandParse? _lead;
+
+  /// The op that copies something an extension holds, or null.
+  String? get copyOp => _copyOp;
+  String? _copyOp;
+
+  /// Registers the op for `put A into B` (or `B = A`) when A is not a variable
+  /// of the script: the thing named A belongs to the extension. The runtime
+  /// sends `{'op': [op], 'a': A, 'into': B}`.
+  void setCopyOp(String op) {
+    _checkOpen();
+    if (_copyOp != null) throw StateError('a copy op is already registered');
+    _copyOp = op;
+  }
 
   /// Registers a new command word. It becomes a reserved word: a variable or
   /// handler can no longer be called [word]. A word the base already uses must
@@ -60,14 +75,38 @@ class CommandRegistry {
   /// `set the bbone_segments of ...` when `bbone_segments` is not a base
   /// property. The function starts on the word after the command. One per
   /// command.
-  void addFallback(String command, CommandParse parse) {
+  ///
+  /// With [first] the fallback is tried before the base form instead of after
+  /// it: for a command whose base form would parse the extension's words and
+  /// then fail only when it runs (`subtract "ca1" from A` is a fine base
+  /// command until it tries to use "ca1" as a number). If the fallback does not
+  /// parse, the base form is read as usual.
+  void addFallback(String command, CommandParse parse, {bool first = false}) {
     _checkOpen();
     final String key = command.toLowerCase();
     if (_fallbacks.containsKey(key)) {
       throw StateError('"$command" already has a fallback');
     }
     _fallbacks[key] = parse;
+    if (first) _firstFallbacks.add(key);
   }
+
+  /// True when the fallback for [command] was registered with `first`.
+  bool fallbackFirst(String command) => _firstFallbacks.contains(command.toLowerCase());
+
+  /// Registers how a statement that starts with a plain name may be read before
+  /// it is taken as a message to a handler: `A - "ca1"` starts with the name A.
+  /// The function starts on that name. It must be a whole line or throw a
+  /// ParseError, in which case the line is read as a message after all. One
+  /// per registry.
+  void setLead(CommandParse parse) {
+    _checkOpen();
+    if (_lead != null) throw StateError('a lead is already registered');
+    _lead = parse;
+  }
+
+  /// The lead function, or null.
+  CommandParse? get lead => _lead;
 
   /// The fallback for the base command [command], or null.
   CommandParse? fallback(String command) => _fallbacks[command.toLowerCase()];

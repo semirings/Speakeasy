@@ -38,11 +38,12 @@ class Io {
 
   void showMessageBox(bool show) {}
 
-  /// A 3D-scene command (Blender extension): `op` is create, move, rotate,
-  /// scale, delete or render; the other keys are the plain-data arguments
-  /// (see Op in ast.dart). Returns a short summary for `the result`.
+  /// A command an extension hands to the host (Blender: create, move, render...;
+  /// D4M: d4m_add, d4m_lift...): `op` names it; the other keys are the
+  /// plain-data arguments (see Op in ast.dart). Returns a short summary for
+  /// `the result`.
   Future<String> operate(Map<String, Object?> op) async =>
-      throw ScriptError('there is no 3D application connected');
+      throw ScriptError('there is no application connected to carry out "${op['op']}"');
 }
 
 /// An ordered set of references to cards, with a cursor, made by
@@ -296,7 +297,7 @@ class Runtime {
 
   (HostObject, Handler)? _findHandler(HostObject start, String name,
       {required bool function}) {
-    for (HostObject? o = start; o != null; o = o.parent) {
+    for (HostObject? o = start; o != null; o = o.messageParent) {
       final Handler? h = _scriptOf(o)?.find(name, function: function);
       if (h != null) return (o, h);
     }
@@ -307,7 +308,7 @@ class Runtime {
   Future<bool> _deliver(String message, HostObject start, HostObject target,
       List<Object?> args) async {
     bool found = false;
-    for (HostObject? o = start; o != null; o = o.parent) {
+    for (HostObject? o = start; o != null; o = o.messageParent) {
       final Handler? h = _scriptOf(o)?.find(message, function: false);
       if (h == null) continue;
       found = true;
@@ -714,6 +715,23 @@ class Runtime {
   }
 
   Future<void> _put(Put p, _Frame f) async {
+    // `put A into B` where A is an extension's array, not a script variable.
+    final String? copyOp = commands.copyOp;
+    final Expr from = p.value;
+    final TextTarget? to = p.target;
+    if (copyOp != null && from is Variable && to != null && p.mode == 'into') {
+      final Expr base = to.base;
+      final String k = from.name.toLowerCase();
+      if (to.chunks.isEmpty &&
+          base is Variable &&
+          k != 'it' &&
+          !f.globalNames.contains(k) &&
+          !f.vars.containsKey(k)) {
+        await io.operate(<String, Object?>{'op': copyOp, 'a': from.name, 'into': base.name});
+        _touch();
+        return;
+      }
+    }
     final Object? value = await _eval(p.value, f);
     final TextTarget? t = p.target;
     if (t == null) {
@@ -824,7 +842,11 @@ class Runtime {
         }
         return v.stack!;
       case PartRef p:
-        return p.kind == 'card' ? _resolveCard(p, f) : _resolvePart(p, f);
+        return switch (p.kind) {
+          'card' => _resolveCard(p, f),
+          'background' => _resolveBackground(p, f),
+          _ => _resolvePart(p, f),
+        };
     }
   }
 
@@ -879,6 +901,20 @@ class Runtime {
     final int i = d.floor();
     if (i < 1 || i > list.length) throw ScriptError('there is no $what $i');
     return list[i - 1];
+  }
+
+  /// `background "x"`: backgrounds belong to the application, not to a card.
+  /// The host finds them by name or id (see [HostObject.find]).
+  Future<HostObject> _resolveBackground(PartRef p, _Frame f) async {
+    if (p.owner != null) {
+      throw ScriptError('a background belongs to the application, not to a card');
+    }
+    if (p.position != null) {
+      throw ScriptError("'${p.position} background' is not supported");
+    }
+    final String key = toStr(await _eval(p.id ?? p.value!, f));
+    return root.find('background', key) ??
+        (throw ScriptError('there is no background "$key"'));
   }
 
   Future<HostObject> _resolvePart(PartRef p, _Frame f) async {
@@ -1177,7 +1213,25 @@ class Runtime {
     if (c.kind == 'card') {
       final HostObject stack =
           currentStack ?? (throw ScriptError('there is no stack to put the card in'));
+      // A card names its background, or takes the current card's, as in HyperCard.
+      final HostObject? before = currentCard;
+      final String? chosen =
+          c.background == null ? null : toStr(await _eval(c.background!, f));
       final HostObject card = stack.createChild('card', name);
+      if (chosen != null) {
+        try {
+          card.setProperty('background', chosen);
+        } on ArgumentError catch (e) {
+          stack.removeChild(card);
+          throw ScriptError('${e.message}');
+        }
+      } else if (before != null) {
+        try {
+          card.setProperty('background', before.getProperty('background'));
+        } on ArgumentError {
+          // this host's cards have no backgrounds
+        }
+      }
       substack = null;
       _setCurrent(card);
       return;

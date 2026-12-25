@@ -12,7 +12,7 @@ d4m and blender never refer to each other. The parser keeps a table of registere
 ## What changed from hypertalk-2.2.ebnf
 - **Strings are quoted only.** `UNQUOTED` is gone.
 - **Keywords are reserved.** A variable cannot be named `card`, `put`, `object`, ...
-- **Objects:** `Whetstone`, `stack`, `card`, `field`, `button`, `me`, `target`. No backgrounds, menus, windows, pictures. `field "x" of card 3` replaces the `bkgnd` forms.
+- **Objects:** `Whetstone`, `stack`, `card`, `field`, `button`, `me`, `target`. `background` is a host object that sits in the message path between a card and its stack (`the background of this card`, `background "x"`, `create card "x" with background "y"`); the host decides what backgrounds exist. No menus, windows, pictures. `field "x" of card 3` replaces the `bkgnd field` forms.
 - **Commands kept (20):** add, answer, ask, beep, create, delete, divide, drop, find, get, go, hide, multiply, put, save, set, show, sort, subtract, wait.
 - **Changed:** `save` saves the current card; `create` makes a card, button or field.
 - **Dropped (everything else):** select, arrowKey, choose, click, close, commandKey, controlKey, convert, debug, dial, disable, doMenu, drag, edit, enable, export, flash, functionKey, help, import, lock, mark, open, play, pop, print, push, read, reset, start, stop, type, unlock, unmark, visual, write.

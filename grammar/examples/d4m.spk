@@ -1,4 +1,7 @@
 -- Speakeasy D4M extension: example scripts (base + d4m.ebnf)
+-- NOT implemented yet: load assoc, save assoc, "the top N of". See grammar/d4m.ebnf.
+-- Implemented: select ... where row|col <test> [and ...] into B, put the sum of A by col|row into T,
+--   and put the words of column "x" of A into W.
 
 on bySymptom
   load assoc from "recipes.parquet" into A
@@ -11,3 +14,10 @@ on counts
   put the sum of A by col into totals
   save assoc totals to "totals.parquet"
 end counts
+
+on topicOf
+  load assoc from "chunks.parquet" into A
+  put the words of column "text" of A into W
+  multiply the transpose of W and W into C
+  select from C where row is "word|faith" into msg
+end topicOf

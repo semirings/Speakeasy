@@ -29,7 +29,7 @@ const Set<String> _reserved = <String>{
   'empty', 'true', 'false', 'quote', 'space', 'tab', 'linefeed', 'pi', 'up',
   // objects and parts
   'me', 'target', 'whetstone', 'card', 'cd', 'cards', 'cds', 'field', 'fld',
-  'fields', 'flds', 'button', 'btn', 'buttons', 'btns', 'stack', 'char',
+  'background', 'bkgnd', 'fields', 'flds', 'button', 'btn', 'buttons', 'btns', 'stack', 'char',
   'character', 'chars', 'characters', 'word', 'words', 'item', 'items', 'line',
   'lines', 'msg', 'message', 'selection', 'this', 'first', 'second', 'third',
   'fourth', 'fifth', 'sixth', 'seventh', 'eighth', 'ninth', 'tenth', 'last',
@@ -42,6 +42,7 @@ const Set<String> _reserved = <String>{
 
 const Set<String> _properties = <String>{
   'id', 'name', 'script', 'text', 'visible', 'number', 'score', 'itemdelimiter',
+  'background',
 };
 
 const Set<String> _theFunctions = <String>{
@@ -101,6 +102,9 @@ String? _partKind(String lower) {
     case 'button':
     case 'btn':
       return 'button';
+    case 'background':
+    case 'bkgnd':
+      return 'background';
   }
   return null;
 }
@@ -441,19 +445,25 @@ class Parser {
 
       case 'add':
         _next();
-        final Expr addValue = _expr();
-        _expect('to');
-        return Arith(line, 'add', addValue, _textTarget());
+        return _orFallback('add', line, () {
+          final Expr addValue = _expr();
+          _expect('to');
+          return Arith(line, 'add', addValue, _textTarget());
+        });
       case 'subtract':
         _next();
-        final Expr subValue = _expr();
-        _expect('from');
-        return Arith(line, 'subtract', subValue, _textTarget());
+        return _orFallback('subtract', line, () {
+          final Expr subValue = _expr();
+          _expect('from');
+          return Arith(line, 'subtract', subValue, _textTarget());
+        });
       case 'multiply':
         _next();
-        final TextTarget mulTarget = _textTarget();
-        _expect('by');
-        return Arith(line, 'multiply', _expr(), mulTarget);
+        return _orFallback('multiply', line, () {
+          final TextTarget mulTarget = _textTarget();
+          _expect('by');
+          return Arith(line, 'multiply', _expr(), mulTarget);
+        });
       case 'divide':
         _next();
         final TextTarget divTarget = _textTarget();
@@ -473,14 +483,16 @@ class Parser {
         }
       case 'put':
         _next();
-        final Expr value = _expr();
-        String? mode;
-        TextTarget? target;
-        if (_isWord('into') || _isWord('before') || _isWord('after')) {
-          mode = _next().lower;
-          target = _textTarget();
-        }
-        return Put(line, value, mode, target);
+        return _orFallback('put', line, () {
+          final Expr value = _expr();
+          String? mode;
+          TextTarget? target;
+          if (_isWord('into') || _isWord('before') || _isWord('after')) {
+            mode = _next().lower;
+            target = _textTarget();
+          }
+          return Put(line, value, mode, target);
+        });
       case 'set':
         return _set();
 
@@ -508,7 +520,16 @@ class Parser {
           throw _err("expected 'card', 'button' or 'field' but found $_cur");
         }
         _next();
-        return Create(line, kind, _atEnd ? null : _expr());
+        final Expr? name = _atEnd || _isWord('with') ? null : _expr();
+        Expr? background;
+        if (_accept('with')) {
+          if (kind != 'card' || _partKind(_cur.lower) != 'background') {
+            throw _err("expected 'background' after 'create card ... with'");
+          }
+          _next();
+          background = _expr();
+        }
+        return Create(line, kind, name, background: background);
       case 'delete':
         _next();
         if (_cur.type == TokenType.word) {
@@ -575,6 +596,25 @@ class Parser {
     }
 
     if (t.type == TokenType.word && !_isReserved(t.lower)) {
+      // `name = expr` is shorthand for `put expr into name`. Only here, at the
+      // start of a statement: inside an expression `=` still compares.
+      if (_isSym('=', 1)) {
+        _next();
+        _next();
+        return Put(line, _expr(), 'into',
+            TextTarget(const <ChunkItem>[], Variable(t.text)));
+      }
+      final CommandParse? lead = _registry.lead;
+      if (lead != null) {
+        final int start = _p;
+        try {
+          final Stmt s = lead(CommandParser._(this), line);
+          if (_atEnd) return s;
+        } on ParseError {
+          // not the extension's form: a message, below
+        }
+        _p = start;
+      }
       _next();
       final List<Expr> args = <Expr>[];
       if (!_atEnd) {
@@ -586,6 +626,47 @@ class Parser {
       return MessageSend(line, t.text, args);
     }
     throw _err('unexpected $t');
+  }
+
+  /// Reads the base form of [command] with [base]. An extension's fallback for
+  /// [command] gets the same words (from just after the command word) when the
+  /// base form is not a parse, or when it parses but leaves words on the line
+  /// (`subtract V from A into C` is `subtract V from A` plus `into C`). If the
+  /// fallback does not parse either, a base form that parsed is kept so its
+  /// own error about the leftover words is the one reported. With no fallback
+  /// it is [base] alone.
+  Stmt _orFallback(String command, int line, Stmt Function() base) {
+    final CommandParse? fallback = _registry.fallback(command);
+    if (fallback == null) return base();
+    final int start = _p;
+    if (_registry.fallbackFirst(command)) {
+      try {
+        final Stmt s = fallback(CommandParser._(this), line);
+        if (_atEnd) return s;
+      } on ParseError {
+        // not the extension's form: the base form, below
+      }
+      _p = start;
+      return base();
+    }
+    Stmt? parsed;
+    int baseEnd = start;
+    try {
+      final Stmt s = base();
+      if (_atEnd) return s;
+      parsed = s;
+      baseEnd = _p;
+    } on ParseError {
+      // not the base form; try the extension's
+    }
+    _p = start;
+    try {
+      return fallback(CommandParser._(this), line);
+    } on ParseError {
+      if (parsed == null) rethrow;
+      _p = baseEnd;
+      return parsed;
+    }
   }
 
   Stmt _set() {
@@ -1197,6 +1278,15 @@ class CommandParser {
     return t.lower;
   }
 
+  /// Consumes a word and returns it as written (capitals kept), for a name an
+  /// extension passes on, such as an array called `AA`. [word] lower-cases.
+  String name() {
+    final Token t = _p._cur;
+    if (t.type != TokenType.word) throw _p._err('expected a name but found $t');
+    _p._next();
+    return t.text;
+  }
+
   /// The current token as text, for error messages.
   String get current => '${_p._cur}';
 
@@ -1211,6 +1301,9 @@ class CommandParser {
     final Token t = _p._at(k);
     return t.type == TokenType.word ? t.lower : null;
   }
+
+  /// True when the token [k] ahead is a string literal.
+  bool peekIsString([int k = 0]) => _p._at(k).type == TokenType.string;
 
   /// True when the token [k] ahead can start an expression: a string, number,
   /// word or `(`.
@@ -1235,6 +1328,12 @@ class CommandParser {
 
   /// One expression.
   Expr expr() => _p._expr();
+
+  /// One operand: an expression without comparisons, `and` or `or`. For a
+  /// command that uses those words itself, such as `select ... where row is
+  /// "x" and col is "y"`, where [expr] would read `"x" and col is "y"` as one
+  /// condition.
+  Expr operand() => _p._concat();
 
   /// A vector argument: `x, y, z`, `(x, y, z)` or a variable. The result goes
   /// straight into an `Op`'s args.
